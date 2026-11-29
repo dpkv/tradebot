@@ -86,7 +86,10 @@ greelladder.GreelLadder (job)      ladder of greelers across price bands;
   **per greeler**, relative to its own levels:
   - Levels within `S·(1±g)` → grid mode: stock limiters active.
   - Levels beyond `S·(1±f)` → wheel mode eligible: CSP (levels below spot,
-    all-cash) or CC (levels above spot, all-shares).
+    all-cash) or CC (levels above spot, all-shares). Each side tests only
+    the prices its grid would trade: every buy price `≤ S·(1−f)` for a CSP
+    (flat levels can only buy), every sell price `≥ S·(1+f)` for a CC (full
+    levels can only sell). Hysteresis back to grid uses the same prices.
   - The buffer `(g, f)` enforces strict mutual exclusion: nothing new opens
     there; existing orders/positions drift through untouched.
 - **Mode flips are gated** by hysteresis `h` and dwell `d` (per greeler): spot

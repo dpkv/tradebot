@@ -302,39 +302,63 @@ func (v *Greeler) qualifies(flip string, holdings []decimal.Decimal) bool {
 	return true
 }
 
-func (v *Greeler) top() decimal.Decimal {
-	top := v.levels[0].Sell.Price
+// highestSell is the highest of the levels' sell prices.
+func (v *Greeler) highestSell() decimal.Decimal {
+	high := v.levels[0].Sell.Price
 	for _, p := range v.levels[1:] {
-		top = decimal.Max(top, p.Sell.Price)
+		high = decimal.Max(high, p.Sell.Price)
 	}
-	return top
+	return high
 }
 
-func (v *Greeler) bottom() decimal.Decimal {
+// lowestBuy is the lowest level's buy price: the first level's, since
+// levels are in increasing buy price order.
+func (v *Greeler) lowestBuy() decimal.Decimal {
 	return v.levels[0].Buy.Price
 }
 
-// wheelSide reports the flip spot is past the far threshold for: every
-// level below spot·(1−far) for a put, above spot·(1+far) for a call.
+// highestBuy is the highest level's buy price: the last level's, since
+// levels are in increasing buy price order.
+func (v *Greeler) highestBuy() decimal.Decimal {
+	return v.levels[len(v.levels)-1].Buy.Price
+}
+
+// lowestSell is the lowest of the levels' sell prices.
+func (v *Greeler) lowestSell() decimal.Decimal {
+	low := v.levels[0].Sell.Price
+	for _, p := range v.levels[1:] {
+		low = decimal.Min(low, p.Sell.Price)
+	}
+	return low
+}
+
+// wheelSide reports the flip spot is past the far threshold for. Each side
+// looks only at the prices its grid would trade: a put qualifies with every
+// level flat, when the grid could only buy, so it needs every buy price at
+// or below spot·(1−far); a call qualifies with every level full, when the
+// grid could only sell, so it needs every sell price at or above
+// spot·(1+far). Since far > grid, those prices are outside the grid band,
+// so the grid has nothing to arm when the wheel takes over.
 func (v *Greeler) wheelSide(spot decimal.Decimal) string {
 	far := v.cfg.FarPct.Div(d100)
-	if v.top().LessThanOrEqual(spot.Mul(decimal.NewFromInt(1).Sub(far))) {
+	if v.highestBuy().LessThanOrEqual(spot.Mul(decimal.NewFromInt(1).Sub(far))) {
 		return "wheel-put"
 	}
-	if v.bottom().GreaterThanOrEqual(spot.Mul(decimal.NewFromInt(1).Add(far))) {
+	if v.lowestSell().GreaterThanOrEqual(spot.Mul(decimal.NewFromInt(1).Add(far))) {
 		return "wheel-call"
 	}
 	return ""
 }
 
 // backToGrid reports spot has come back within far−hysteresis of the
-// levels on the side the position was written for.
+// prices the grid would trade on the side the position was written for:
+// the buy prices under a put, the sell prices under a call.
 func (v *Greeler) backToGrid(optionType string, spot decimal.Decimal) bool {
 	near := v.cfg.FarPct.Sub(v.cfg.HysteresisPct).Div(d100)
 	if optionType == "PUT" {
-		return v.top().GreaterThan(spot.Mul(decimal.NewFromInt(1).Sub(near)))
+		return v.highestBuy().GreaterThan(spot.Mul(decimal.NewFromInt(1).Sub(near)))
 	}
-	return v.bottom().LessThan(spot.Mul(decimal.NewFromInt(1).Add(near)))
+	return v.lowestSell().LessThan(spot.Mul(decimal.NewFromInt(1).Add(near)))
 }
 
 // inGridBand reports price is within spot·(1±grid), where new limiters
@@ -355,9 +379,9 @@ func (v *Greeler) constraint(optionType string) *optpos.Constraint {
 		ContractSize: ContractShares,
 	}
 	if optionType == "PUT" {
-		c.MaxStrike = v.bottom()
+		c.MaxStrike = v.lowestBuy()
 	} else {
-		c.MinStrike = v.top()
+		c.MinStrike = v.highestSell()
 	}
 	return c
 }

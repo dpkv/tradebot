@@ -579,21 +579,28 @@ func TestZones(t *testing.T) {
 		spot, want string
 	}{
 		{"102", ""},
-		{"115", ""},             // 104 > 115*0.90 = 103.5
-		{"115.56", "wheel-put"}, // 104 <= 104.004
-		{"91", ""},              // 100 < 100.1
-		{"90.9", "wheel-call"},
+		{"114.4", ""},           // highest buy 103 > 114.4*0.90 = 102.96
+		{"114.45", "wheel-put"}, // 103 <= 103.005; the sells (up to 104) don't matter
+		{"91.9", ""},            // lowest sell 101 < 91.9*1.10 = 101.09
+		{"91.8", "wheel-call"},  // 101 >= 100.98; the buys (from 100) don't matter
 	} {
 		if got := v.wheelSide(d(tc.spot)); got != tc.want {
 			t.Errorf("wheelSide(%s) = %q, want %q", tc.spot, got, tc.want)
 		}
 	}
-	// Back within far-hysteresis (7%): put side needs 104 > spot*0.93.
-	if v.backToGrid("PUT", d("112")) {
-		t.Errorf("backToGrid(PUT, 112) = true, want false")
+	// Back within far-hysteresis (7%): a put needs highest buy 103 > spot*0.93,
+	// a call lowest sell 101 < spot*1.07.
+	if v.backToGrid("PUT", d("110.8")) {
+		t.Errorf("backToGrid(PUT, 110.8) = true, want false")
 	}
-	if !v.backToGrid("PUT", d("111.8")) {
-		t.Errorf("backToGrid(PUT, 111.8) = false, want true")
+	if !v.backToGrid("PUT", d("110.7")) {
+		t.Errorf("backToGrid(PUT, 110.7) = false, want true")
+	}
+	if v.backToGrid("CALL", d("94.3")) {
+		t.Errorf("backToGrid(CALL, 94.3) = true, want false")
+	}
+	if !v.backToGrid("CALL", d("94.4")) {
+		t.Errorf("backToGrid(CALL, 94.4) = false, want true")
 	}
 	if !v.inGridBand(d("104"), d("100")) || v.inGridBand(d("105.1"), d("100")) {
 		t.Errorf("inGridBand is wrong around 5%% of 100")

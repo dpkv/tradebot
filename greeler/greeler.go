@@ -250,7 +250,7 @@ func (v *Greeler) exposure(optionType string) decimal.Decimal {
 	if optionType != "PUT" {
 		return decimal.Zero
 	}
-	return v.bottom().Mul(ContractShares)
+	return v.lowestBuy().Mul(ContractShares)
 }
 
 // HeldContract is the contract ID the current position is selling or
