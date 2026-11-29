@@ -31,6 +31,13 @@ import (
 // challenge.
 var ErrChallengeRequiresManualCompletion = errors.New("autologin: login challenge requires manual completion but no callback was provided")
 
+// ErrAuthorizeRejected is returned when E*TRADE answers the authorize page
+// with only a notice, such as "Due to a logon delay or other issue, your
+// authentication could not be completed at this time. Please try again."
+// The page has nothing to fill or click, so no human can complete it
+// either: the error carries E*TRADE's text instead of asking for one.
+var ErrAuthorizeRejected = errors.New("autologin: E*TRADE rejected the authorize request")
+
 // Selectors below are best-effort guesses based on visible label/button text
 // (Playwright's GetByLabel/GetByRole locators, which are more resilient to
 // markup churn than CSS classes). usernameLabel, passwordLabel, and
@@ -45,6 +52,15 @@ const (
 	// input, confirmed against the live page: <input type="text" value="...">
 	// with no label, id, or name attribute to key off of instead.
 	verifierInputSelector = "input[type='text']"
+
+	// noticeBoxSelector matches the notice E*TRADE shows instead of the
+	// login or Accept page when it refuses the authorize request, confirmed
+	// against the live page: <div id="etNoticeBox">, with no form around it.
+	noticeBoxSelector = "#etNoticeBox"
+
+	// controlsSelector matches anything a human could fill or click. A
+	// notice on a page with any of these may belong to a real challenge.
+	controlsSelector = "input, button, select, textarea"
 )
 
 // Options configures a single autologin run.
@@ -221,6 +237,17 @@ func Run(ctx context.Context, opts Options) (accessToken, accessTokenSecret stri
 		return "", "", fmt.Errorf("autologin: could not check for Accept page: %w", err)
 	}
 	if !acceptVisible {
+		// A page with only E*TRADE's notice isn't a challenge: report it
+		// rather than ask a human to complete steps that aren't there.
+		notice, rejected, err := rejectionNotice(page)
+		if err != nil {
+			dumpDebug("challenge")
+			return "", "", fmt.Errorf("autologin: could not check for a rejection notice: %w", err)
+		}
+		if rejected {
+			dumpDebug("rejected")
+			return "", "", fmt.Errorf("%w: %q", ErrAuthorizeRejected, notice)
+		}
 		if opts.PromptForManualCompletion == nil {
 			dumpDebug("challenge")
 			return "", "", ErrChallengeRequiresManualCompletion
@@ -373,6 +400,25 @@ func isAcceptVisible(page playwright.Page) (bool, error) {
 		return false, nil
 	}
 	return false, err
+}
+
+// rejectionNotice reports E*TRADE's notice text when the page shows its
+// notice box and nothing a human could fill or click. It doesn't wait:
+// isAcceptVisible has already given the page time to settle.
+func rejectionNotice(page playwright.Page) (string, bool, error) {
+	n, err := page.Locator(noticeBoxSelector).Count()
+	if err != nil || n == 0 {
+		return "", false, err
+	}
+	controls, err := page.Locator(controlsSelector).Count()
+	if err != nil || controls != 0 {
+		return "", false, err
+	}
+	text, err := page.Locator(noticeBoxSelector).First().InnerText()
+	if err != nil {
+		return "", false, err
+	}
+	return strings.Join(strings.Fields(text), " "), true, nil
 }
 
 func clickAccept(page playwright.Page) error {
