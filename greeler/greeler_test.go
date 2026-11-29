@@ -842,6 +842,58 @@ func TestDwellClockResets(t *testing.T) {
 	}
 }
 
+// TestDwellClockNeedsQualifyingLevels: a flat greeler far below its levels
+// can't write a call, so it arms no clock, and a stale saved clock for that
+// call clears; a greeler holding some shares arms neither side.
+func TestDwellClockNeedsQualifyingLevels(t *testing.T) {
+	e := newTestEnv(t)
+	v := e.newGreeler(testConfig())
+	r := e.runner(v)
+
+	ep := v.current()
+	ep.PendingFlip, ep.PendingFlipAt = "wheel-call", e.clock.Now()
+	e.step(r, "80")
+	if p := v.current().PendingFlip; p != "" {
+		t.Fatalf("flat greeler far below its levels: pending flip = %q, want none", p)
+	}
+	if w := e.reload(v); w.current().PendingFlip != "" {
+		t.Fatalf("saved pending flip = %q, want it cleared", w.current().PendingFlip)
+	}
+	e.clock.Add(2 * time.Hour)
+	e.step(r, "80")
+	if v.Mode() != "grid" || len(e.positions) != 0 {
+		t.Fatalf("mode %s with %d positions, want grid and none", v.Mode(), len(e.positions))
+	}
+
+	// Spot far above: the same flat levels qualify for a put.
+	e.step(r, "200")
+	if p := v.current().PendingFlip; p != "wheel-put" {
+		t.Fatalf("pending flip = %q far above, want wheel-put", p)
+	}
+}
+
+// TestDwellClockSkipsMixedLevels: with one level full and the rest flat,
+// neither side qualifies, so no clock runs on either side.
+func TestDwellClockSkipsMixedLevels(t *testing.T) {
+	e := newTestEnv(t)
+	v := e.newGreeler(testConfig())
+	r := e.runner(v)
+	e.stock.setPrice("100.5")
+
+	e.step(r, "100.5")
+	waitFor(t, "level 0 buy order", func() bool { return len(e.stock.live()) == 1 })
+	e.stock.fillLive()
+	waitFor(t, "level 0 to fill", func() bool { return fmt.Sprint(holdingsOf(t, v)) == "[25 0 0 0]" })
+
+	for _, spot := range []string{"200", "80"} {
+		e.stock.setPrice(spot)
+		e.step(r, spot)
+		if p := v.current().PendingFlip; p != "" {
+			t.Fatalf("mixed levels at spot %s: pending flip = %q, want none", spot, p)
+		}
+	}
+}
+
 func TestFreezeWheelHoldsFlip(t *testing.T) {
 	e := newTestEnv(t)
 	v := e.newGreeler(testConfig())

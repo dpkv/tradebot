@@ -392,14 +392,18 @@ func (r *runner) stepGrid(ctx context.Context, now time.Time, holdings []decimal
 	v := r.v
 	e := v.current()
 
+	// The dwell clock runs only for a flip the levels qualify for: a flat
+	// greeler below its levels can't write a call, so it doesn't wait for
+	// one (greeler-story.md decision 11).
 	want := v.wheelSide(r.spot)
+	if !v.qualifies(want, holdings) {
+		want = ""
+	}
 	if err := r.setPending(ctx, e, want, now); err != nil {
 		slog.Warn("could not save the dwell clock (will retry)", "greeler", v, "err", err)
 	}
 	if v.dwellDone(e, want, now) && !v.freezeWheelOpt && !v.retireOpt {
 		switch {
-		case !v.qualifies(want, holdings):
-			slog.Debug("wheel flip is due but the levels don't qualify", "greeler", v, "flip", want, "holdings", holdings)
 		case !v.admitted(want):
 			slog.Debug("wheel flip is due but the ladder's risk gates hold it", "greeler", v, "flip", want)
 		default:
