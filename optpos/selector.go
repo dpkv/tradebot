@@ -80,8 +80,9 @@ func NewKnobSelector(knobs *gobs.WheelKnobs) *KnobSelector {
 // minTick is the smallest premium worth selling for.
 var minTick = decimal.RequireFromString("0.01")
 
-// Select returns the best candidate. MinPremium is MinPremiumYield (a
-// fraction of the strike) times the strike, at least one cent.
+// Select returns the best candidate. MinPremium is the premium that earns
+// MinPremiumYield (an annual fraction of the strike) over the contract's
+// days to expiry, rounded up to the cent and at least one cent.
 func (v *KnobSelector) Select(ctx context.Context, chain []*gobs.OptionContract, c *Constraint) (*Selection, error) {
 	if c == nil {
 		return nil, fmt.Errorf("constraint is nil: %w", os.ErrInvalid)
@@ -146,7 +147,7 @@ func (v *KnobSelector) candidate(now time.Time, contract *gobs.OptionContract, c
 			return nil
 		}
 	}
-	minPremium := decimal.Max(v.knobs.MinPremiumYield.Mul(contract.Strike), minTick)
+	minPremium := decimal.Max(annualFloor(v.knobs.MinPremiumYield, contract.Strike, dte), minTick)
 	if mid.LessThan(minPremium) {
 		return nil
 	}
@@ -156,4 +157,25 @@ func (v *KnobSelector) candidate(now time.Time, contract *gobs.OptionContract, c
 		return nil
 	}
 	return &Selection{Contract: contract, MinPremium: minPremium}
+}
+
+// daysPerYear annualizes premium yields over calendar days to expiry.
+var daysPerYear = decimal.NewFromInt(365)
+
+// annualFloor is the per-share premium that earns yield, an annual fraction
+// of the strike, over dte days, rounded up to the cent so the floor shown
+// and ordered is a price. A contract expiring today counts as one day.
+func annualFloor(yield, strike decimal.Decimal, dte int) decimal.Decimal {
+	days := decimal.NewFromInt(int64(max(dte, 1)))
+	return yield.Mul(strike).Mul(days).Div(daysPerYear).RoundCeil(2)
+}
+
+// AnnualYield is the annual fraction of the strike that premium earns over
+// dte days, the inverse of the selector's floor.
+func AnnualYield(premium, strike decimal.Decimal, dte int) decimal.Decimal {
+	if !strike.IsPositive() {
+		return decimal.Zero
+	}
+	days := decimal.NewFromInt(int64(max(dte, 1)))
+	return premium.Div(strike).Mul(daysPerYear).Div(days)
 }

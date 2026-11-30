@@ -144,7 +144,7 @@ func TestApprovalGatesFirstAttempt(t *testing.T) {
 	if want := "sell 1 AAPL 2026-12-18 200 PUT at no less than 0.50 (bid 1.00, ask 1.40, spot 230.00)"; req.Summary != want {
 		t.Errorf("summary = %q, want %q", req.Summary, want)
 	}
-	if req.Owner != "greeler-1" || req.Kind != "sell-to-open" || req.Details["contract"] != putA || req.Details["yield-pct"] != "0.25" {
+	if req.Owner != "greeler-1" || req.Kind != "sell-to-open" || req.Details["contract"] != putA || req.Details["annual-yield-pct"] != "1.17" {
 		t.Errorf("request = %+v", req)
 	}
 	if want := time.Date(2026, 10, 1, 20, 0, 0, 0, time.UTC); !req.ExpiresAt.Equal(want) {

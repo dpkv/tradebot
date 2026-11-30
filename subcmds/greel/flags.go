@@ -113,7 +113,7 @@ func (f *ConfigFlags) SetFlags(fset *flag.FlagSet) {
 	fset.Var(decimalValue{&f.targetDelta}, "target-delta", "wanted option delta (required)")
 	fset.IntVar(&f.minDTE, "min-dte", 0, "fewest days to expiry for a written option (required)")
 	fset.IntVar(&f.maxDTE, "max-dte", 0, "most days to expiry; 0 means no upper bound (required)")
-	fset.Var(decimalValue{&f.minPremiumYieldPct}, "min-premium-yield-pct", "smallest premium as a pct of the strike (required)")
+	fset.Var(decimalValue{&f.minPremiumYieldPct}, "min-premium-yield-pct", "smallest premium as an annualized pct of the strike (required)")
 	fset.Var(decimalValue{&f.minOpenInterest}, "min-open-interest", "smallest open interest; 0 means no filter (required)")
 	fset.Var(decimalValue{&f.maxSpreadPct}, "max-spread-pct", "widest bid-ask spread as a pct of the mid; 0 means no filter (required)")
 	fset.Var(decimalValue{&f.repriceStep}, "reprice-step", "fraction of the bid-ask spread per re-price, in (0, 1] (required)")

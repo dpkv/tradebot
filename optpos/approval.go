@@ -129,19 +129,20 @@ func (v *Position) summary(p *gobs.OptProposal, c *Constraint) string {
 
 func (v *Position) details(p *gobs.OptProposal) map[string]string {
 	k := p.Contract
+	dte := int(k.Expiry.Sub(v.now()).Hours() / 24)
 	m := map[string]string{
 		"contract":      k.ContractID,
 		"type":          k.OptionType,
 		"strike":        k.Strike.String(),
 		"expiry":        k.Expiry.Format(time.DateOnly),
-		"dte":           fmt.Sprint(int(k.Expiry.Sub(v.now()).Hours() / 24)),
+		"dte":           fmt.Sprint(dte),
 		"min-premium":   p.MinPremium.String(),
 		"bid":           k.Bid.String(),
 		"ask":           k.Ask.String(),
 		"open-interest": k.OpenInterest.String(),
 	}
 	if k.Strike.IsPositive() {
-		m["yield-pct"] = p.MinPremium.Div(k.Strike).Mul(decimal.NewFromInt(100)).StringFixed(2)
+		m["annual-yield-pct"] = AnnualYield(p.MinPremium, k.Strike, dte).Mul(decimal.NewFromInt(100)).StringFixed(2)
 	}
 	if p.Spot.IsPositive() {
 		m["spot"] = p.Spot.String()

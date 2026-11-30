@@ -97,7 +97,7 @@ tradebot greeler add --name aapl-greel \
   --profit-margin-pct 3 --buy-size 50 \
   --grid-pct 5 --far-pct 12 --hysteresis-pct 2 --dwell-time 48h \
   --target-delta 0.3 --min-dte 21 --max-dte 45 \
-  --min-premium-yield-pct 0.5 --min-open-interest 100 --max-spread-pct 10 \
+  --min-premium-yield-pct 15 --min-open-interest 100 --max-spread-pct 10 \
   --reprice-step 0.25 --reprice-interval 5m
 
 tradebot greelladder add --name aapl-ladder \
@@ -112,8 +112,8 @@ by every greel command that takes a config (`add` and `query`):
 - **Zones:** `--grid-pct`, `--far-pct`, `--hysteresis-pct`, `--dwell-time`
   (a Go duration), `--contract-selector`.
 - **Wheel:** `--target-delta`, `--min-dte`, `--max-dte`,
-  `--min-premium-yield-pct` (a percent of the strike, stored as a
-  fraction), `--min-open-interest`, `--max-spread-pct`, `--reprice-step`,
+  `--min-premium-yield-pct` (an annualized percent of the strike over
+  the contract's days to expiry, stored as a fraction), `--min-open-interest`, `--max-spread-pct`, `--reprice-step`,
   `--reprice-interval`.
 
 `--account` and `--product` are required; there is no default account,

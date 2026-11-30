@@ -31,7 +31,7 @@ func TestKnobSelector(t *testing.T) {
 		contract("C220-near", "CALL", "220", near, "1.00", "1.10", "500"),
 		contract("C230-near", "CALL", "230", near, "0.50", "0.55", "500"),
 	}
-	knobs := &gobs.WheelKnobs{MinDTE: 20, MaxDTE: 45, MinOpenInterest: d("100"), MaxSpreadPct: d("20"), MinPremiumYield: d("0.004")}
+	knobs := &gobs.WheelKnobs{MinDTE: 20, MaxDTE: 45, MinOpenInterest: d("100"), MaxSpreadPct: d("20"), MinPremiumYield: d("0.04")}
 	sel, err := NewSelector("", knobs)
 	if err != nil {
 		t.Fatal(err)
@@ -44,8 +44,9 @@ func TestKnobSelector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Contract.ContractID != "P190-near" || !got.MinPremium.Equal(d("0.76")) {
-		t.Errorf("put = %s min %s, want P190-near min 0.76", got.Contract.ContractID, got.MinPremium)
+	// 4% a year of 190 over 30 days: 190 × 0.04 × 30/365 = 0.6246…, rounded up.
+	if got.Contract.ContractID != "P190-near" || !got.MinPremium.Equal(d("0.63")) {
+		t.Errorf("put = %s min %s, want P190-near min 0.63", got.Contract.ContractID, got.MinPremium)
 	}
 
 	got, err = sel.Select(ctx, chain, &Constraint{Underlying: "AAPL", OptionType: "CALL", MinStrike: d("215")})
@@ -56,7 +57,7 @@ func TestKnobSelector(t *testing.T) {
 		t.Errorf("call = %s, want C220-near", got.Contract.ContractID)
 	}
 
-	// Excluded by a sibling; C230's mid is below its 0.92 floor.
+	// Excluded by a sibling; C230's mid 0.525 is below its 0.756 floor.
 	_, err = sel.Select(ctx, chain, &Constraint{Underlying: "AAPL", OptionType: "CALL", MinStrike: d("215"),
 		Exclude: func(id string) bool { return id == "C220-near" }})
 	if !errors.Is(err, os.ErrNotExist) {
@@ -84,7 +85,7 @@ func TestKnobSelector(t *testing.T) {
 	}
 
 	// The nearest expiry wins over a better strike further out.
-	unbounded, err := NewSelector("", &gobs.WheelKnobs{MinDTE: 20, MinOpenInterest: d("100"), MaxSpreadPct: d("20"), MinPremiumYield: d("0.004")})
+	unbounded, err := NewSelector("", &gobs.WheelKnobs{MinDTE: 20, MinOpenInterest: d("100"), MaxSpreadPct: d("20"), MinPremiumYield: d("0.04")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +99,25 @@ func TestKnobSelector(t *testing.T) {
 	}
 	if got.Contract.ContractID != "P190-near" {
 		t.Errorf("put without a DTE bound = %s, want P190-near", got.Contract.ContractID)
+	}
+
+	// The floor grows with the days to expiry: the same strike over 60 days
+	// needs twice the 30-day premium, 190 × 0.04 × 60/365 = 1.2493…, rounded up.
+	got, err = unbounded.Select(ctx, []*gobs.OptionContract{
+		contract("P190-far", "PUT", "190", far, "1.50", "1.60", "500"),
+	}, &Constraint{Underlying: "AAPL", OptionType: "PUT", MaxStrike: d("200")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.MinPremium.Equal(d("1.25")) {
+		t.Errorf("60-day put min = %s, want 1.25", got.MinPremium)
+	}
+	// A 60-day mid of 1.05 earns less than 4% a year, though it would pass at 30 days.
+	_, err = unbounded.Select(ctx, []*gobs.OptionContract{
+		contract("P190-far-cheap", "PUT", "190", far, "1.00", "1.10", "500"),
+	}, &Constraint{Underlying: "AAPL", OptionType: "PUT", MaxStrike: d("200")})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("select 60-day put below the annual floor = %v, want os.ErrNotExist", err)
 	}
 
 	// An adjusted contract doesn't cover the shares the levels are sized for.

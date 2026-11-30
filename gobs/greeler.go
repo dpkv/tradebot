@@ -48,7 +48,7 @@ type GreelProgress struct {
 type WheelKnobs struct {
 	TargetDelta     decimal.Decimal
 	MinDTE, MaxDTE  int
-	MinPremiumYield decimal.Decimal
+	MinPremiumYield decimal.Decimal // annual fraction of the strike, over the contract's days to expiry
 	MinOpenInterest decimal.Decimal
 	MaxSpreadPct    decimal.Decimal
 

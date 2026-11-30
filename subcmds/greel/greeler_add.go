@@ -104,7 +104,7 @@ EXAMPLE
         --profit-margin-pct 3 --buy-size 50 \
         --grid-pct 5 --far-pct 12 --hysteresis-pct 2 --dwell-time 48h \
         --target-delta 0.3 --min-dte 21 --max-dte 45 \
-        --min-premium-yield-pct 0.5 --min-open-interest 100 --max-spread-pct 10 \
+        --min-premium-yield-pct 15 --min-open-interest 100 --max-spread-pct 10 \
         --reprice-step 0.25 --reprice-interval 5m
 
 `
