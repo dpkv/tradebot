@@ -246,7 +246,7 @@ func (s *Server) Runtime(product exchange.Product) *trader.Runtime {
 }
 
 func (s *Server) SendMessage(ctx context.Context, at time.Time, msgfmt string, args ...interface{}) {
-	msg := fmt.Sprintf(msgfmt, args...)
+	msg := s.nameJobs(ctx, fmt.Sprintf(msgfmt, args...))
 	if s.pushoverClient != nil {
 		if err := s.pushoverClient.SendMessage(ctx, at, msg); err != nil {
 			slog.Error("could not send pushover message (ignored)", "err", err)
