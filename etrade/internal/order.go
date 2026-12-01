@@ -273,8 +273,22 @@ func (o *Order) ClientID() uuid.UUID {
 	return o.ClientUUID
 }
 
+// OrderSide returns "BUY" or "SELL", as exchange.OrderDetail requires. Side
+// holds E*TRADE's order action, which for options and shorts also says
+// whether the order opens or closes a position; it stays there for matching
+// placements, and only its direction is returned here. An action not listed
+// is returned unchanged, so NewSimpleOrder rejects it rather than guessing.
+// (The position effect is dropped; see "v2: closes and rolls" in
+// greel/optlimiter-story.md.)
 func (o *Order) OrderSide() string {
-	return o.Side
+	switch strings.ToUpper(o.Side) {
+	case "BUY", "BUY_TO_COVER", "BUY_OPEN", "BUY_CLOSE":
+		return "BUY"
+	case "SELL", "SELL_SHORT", "SELL_OPEN", "SELL_CLOSE":
+		return "SELL"
+	default:
+		return o.Side
+	}
 }
 
 func (o *Order) CreatedAt() gobs.RemoteTime {

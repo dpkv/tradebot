@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bvk/tradebot/exchange"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -127,5 +129,33 @@ func TestNewOrderFromAPIOCA(t *testing.T) {
 	}
 	if cancelled.Status != "CANCELLED" || cancelled.PriceType != "STOP" || !cancelled.LimitPrice.Equal(decimal.NewFromInt(90)) || !cancelled.FilledQty.IsZero() {
 		t.Errorf("second leg = %+v", cancelled)
+	}
+}
+
+func TestOrderSide(t *testing.T) {
+	for side, want := range map[string]string{
+		"BUY": "BUY", "SELL": "SELL", "sell": "SELL", "SELL_SHORT": "SELL", "BUY_TO_COVER": "BUY",
+		"SELL_OPEN": "SELL", "SELL_CLOSE": "SELL", "BUY_OPEN": "BUY", "BUY_CLOSE": "BUY", "sell_open": "SELL",
+		// Unknown actions come back unchanged, for NewSimpleOrder to reject.
+		"": "", "BUY_SOMETHING": "BUY_SOMETHING", "SELLX": "SELLX", "EXCHANGE": "EXCHANGE",
+	} {
+		if got := (&Order{Side: side}).OrderSide(); got != want {
+			t.Errorf("OrderSide(%q) = %q, want %q", side, got, want)
+		}
+	}
+
+	// An option order's detail converts to a SimpleOrder, which takes only
+	// BUY or SELL, and keeps its order action for matching placements.
+	o := &Order{OrderID: 746, ClientUUID: uuid.New(), Side: "SELL_OPEN", Status: "OPEN"}
+	s, err := exchange.NewSimpleOrderFromOrderDetail(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Side != "SELL" || o.Side != "SELL_OPEN" {
+		t.Errorf("simple order side = %q, order side = %q; want SELL and SELL_OPEN", s.Side, o.Side)
+	}
+
+	if _, err := exchange.NewSimpleOrderFromOrderDetail(&Order{OrderID: 747, ClientUUID: uuid.New(), Side: "BUY_SOMETHING"}); err == nil {
+		t.Error("unknown order action converted; want an error")
 	}
 }

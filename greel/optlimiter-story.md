@@ -190,6 +190,15 @@ then:
   the action.
 - The persisted record gains `Intent` (`open | close | roll`) and
   `PriorContractID`; a v1 record decodes with both empty, meaning "open".
+- **TODO: orders gain a position effect.** E*TRADE's order action fuses
+  direction and position effect (`SELL_OPEN`, `BUY_CLOSE`, ...). In v1
+  `internal.Order.OrderSide()` maps it to `BUY`/`SELL`, the direction that
+  `exchange.SimpleOrder.Side` holds for every exchange, and the open/close
+  half is dropped: v1 only sells to open, so it's known by construction.
+  Buy-to-close needs it kept, as a separate field (`PositionEffect`:
+  `OPEN | CLOSE`, as FIX keeps `Side` and `OpenClose` apart) on
+  `exchange.SimpleOrder` and `gobs.Order`, rather than widening `Side`.
+  Existing records decode with it empty, meaning "open".
 
 ---
 
