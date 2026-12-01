@@ -106,7 +106,7 @@ func TestViews(t *testing.T) {
 		{[]string{"greeler", "list"}, []string{gid}, []string{"greeler-000000"}},
 		{[]string{"greeler", "list", "--all"}, []string{gid, lid + "/greeler-000000", lid + "/greeler-000001"}, nil},
 		{[]string{"greelladder", "list"}, []string{lid}, nil},
-		{[]string{"greeler", "get", gid}, []string{"Mode grid", "PendingFlip none", "HeldContract none", "Level"}, nil},
+		{[]string{"greeler", "get", gid}, []string{"Mode grid", "PendingFlip none", "AccountName", "Contract none", "Level"}, nil},
 		{[]string{"greeler", "print", gid}, []string{`"GridLevels"`, `"Epochs"`}, nil},
 		{[]string{"greelladder", "get", lid}, []string{"Greels 2", "Contracts 0 limit 2", "PutExposure 0.00 limit none", "Option max-contracts=2", "=== greel-1 " + lid + "/greeler-000001"}, nil},
 		{[]string{"greelladder", "print", lid}, []string{`"GreelerIDs"`, `"max-contracts": "2"`}, nil},

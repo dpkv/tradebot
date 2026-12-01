@@ -81,7 +81,7 @@ func (c *LadderGet) Run(ctx context.Context, args []string) error {
 		}
 
 		w := os.Stdout
-		printSummary(w, v.Status(nil))
+		printSummary(w, v.Status(nil), v.AccountName())
 		fmt.Fprintln(w)
 
 		// Gate usage, counted as the gates count it.

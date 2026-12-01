@@ -301,6 +301,42 @@ func (v *Greeler) HeldContract() (id string, known bool) {
 	return v.held, v.heldKnown
 }
 
+// Wheel contract states, as WheelContract reports them.
+const (
+	ContractSold     = "sold"     // a sell-to-open order filled
+	ContractSelling  = "selling"  // chosen and being sold; nothing filled yet
+	ContractProposed = "proposed" // waiting for approval; no order yet
+)
+
+// WheelContract reports the wheel epoch's last position from its saved
+// facts: its contract and state, one of the Contract* states or the
+// position's outcome ("expired", "assigned", "closed") until the greeler
+// moves on. Both are empty in grid mode or before the position picks a
+// contract. Unlike HeldContract, it tells a contract sold at the broker
+// from one the position is only trying to sell.
+func (v *Greeler) WheelContract() (id, state string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	e := v.epochs[len(v.epochs)-1]
+	if e.Mode != "wheel" {
+		return "", ""
+	}
+	if f := e.lastFacts(); f != nil && f.ContractID != "" {
+		switch {
+		case f.Outcome != "":
+			return f.ContractID, f.Outcome
+		case len(f.Premiums) > 0:
+			return f.ContractID, ContractSold
+		default:
+			return f.ContractID, ContractSelling
+		}
+	}
+	if v.held != "" {
+		return v.held, ContractProposed
+	}
+	return "", ""
+}
+
 // proposer is a position that may hold a contract waiting for approval.
 type proposer interface {
 	Proposal() *gobs.OptProposal

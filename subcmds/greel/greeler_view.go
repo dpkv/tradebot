@@ -77,7 +77,7 @@ func (c *GreelerGet) Run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		printSummary(os.Stdout, v.Status(nil))
+		printSummary(os.Stdout, v.Status(nil), v.AccountName())
 		fmt.Println()
 		printGreelerState(os.Stdout, time.Now(), v, gv)
 		return nil

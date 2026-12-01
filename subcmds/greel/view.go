@@ -68,10 +68,11 @@ func printJSON[T any](ctx context.Context, r kv.Reader, key string) error {
 	return nil
 }
 
-func printSummary(w io.Writer, s *trader.Status) {
+func printSummary(w io.Writer, s *trader.Status, account string) {
 	fmt.Fprintln(w, "UID", s.UID)
 	fmt.Fprintln(w, "ProductID", s.ProductID)
 	fmt.Fprintln(w, "ExchangeName", s.ExchangeName)
+	fmt.Fprintln(w, "AccountName", account)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Budget", s.Budget.StringFixed(5))
 	fmt.Fprintln(w, "Profit", s.Profit().StringFixed(5))
@@ -91,7 +92,7 @@ func printSummary(w io.Writer, s *trader.Status) {
 }
 
 // printGreelerState prints a greeler's mode, current epoch, pending flip
-// and held contract, then one row per grid level.
+// and wheel contract, then one row per grid level.
 func printGreelerState(w io.Writer, now time.Time, v *greeler.Greeler, gv *gobs.GreelerState) {
 	cfg, progress := gv.V1.Config, gv.V1.Progress
 	e := progress.Epochs[len(progress.Epochs)-1]
@@ -103,10 +104,15 @@ func printGreelerState(w io.Writer, now time.Time, v *greeler.Greeler, gv *gobs.
 		fmt.Fprintln(w, "PendingFlip", e.PendingFlip, "since", e.PendingFlipAt.Format(time.RFC3339),
 			"dwelled", now.Sub(e.PendingFlipAt).Round(time.Second), "of", cfg.DwellTime)
 	}
-	if id, known := v.HeldContract(); known && id != "" {
-		fmt.Fprintln(w, "HeldContract", id)
-	} else {
-		fmt.Fprintln(w, "HeldContract none")
+	switch id, state := v.WheelContract(); state {
+	case "":
+		fmt.Fprintln(w, "Contract none")
+	case greeler.ContractSelling:
+		fmt.Fprintln(w, "Contract", id, "selling, nothing filled yet")
+	case greeler.ContractProposed:
+		fmt.Fprintln(w, "Contract", id, "proposed, waiting for approval")
+	default:
+		fmt.Fprintln(w, "Contract", id, state)
 	}
 	printOptions(w, gv.V1.Options)
 	fmt.Fprintln(w)

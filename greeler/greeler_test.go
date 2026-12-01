@@ -259,7 +259,11 @@ func (p *fakePosition) Contract() *gobs.OptionContract {
 func (p *fakePosition) Facts() *optpos.Facts {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return &optpos.Facts{Outcome: p.outcome, OutcomeAt: p.outcomeAt, Assignment: p.assignment, Close: p.closeFact, Premiums: p.premiums}
+	f := &optpos.Facts{Outcome: p.outcome, OutcomeAt: p.outcomeAt, Assignment: p.assignment, Close: p.closeFact, Premiums: p.premiums}
+	if p.contract != nil {
+		f.ContractID = p.contract.ContractID
+	}
+	return f
 }
 
 func (p *fakePosition) Open(ctx, fctx context.Context, c *optpos.Constraint) error {
@@ -1615,4 +1619,37 @@ func TestRunNeedsOptionsExchange(t *testing.T) {
 // testKnobs filter nothing and re-price at optlimiter's defaults.
 func testKnobs() *gobs.WheelKnobs {
 	return &gobs.WheelKnobs{RepriceStep: d("0.2"), RepriceInterval: 2 * time.Minute}
+}
+
+// WheelContract tells a contract sold at the broker from one the position
+// is only trying to sell, and reports the outcome once it settles.
+func TestWheelContract(t *testing.T) {
+	e := newTestEnv(t)
+	v := e.newGreeler(testConfig())
+	r := e.runner(v)
+	if id, state := v.WheelContract(); id != "" || state != "" {
+		t.Fatalf("grid mode: WheelContract = %q %q", id, state)
+	}
+
+	pos := flipToPut(t, e, v, r)
+	want := pos.contract.ContractID
+	v.refreshFacts()
+	if id, state := v.WheelContract(); id != want || state != ContractSelling {
+		t.Fatalf("before a fill: WheelContract = %q %q, want %s selling", id, state, want)
+	}
+
+	pos.mu.Lock()
+	pos.filled = true
+	pos.premiums = []*optpos.Premium{{At: e.clock.Now(), Value: d("120"), Fee: d("0.65")}}
+	pos.mu.Unlock()
+	v.refreshFacts()
+	if id, state := v.WheelContract(); id != want || state != ContractSold {
+		t.Fatalf("after a fill: WheelContract = %q %q, want %s sold", id, state, want)
+	}
+
+	pos.settle("expired", nil)
+	v.refreshFacts()
+	if id, state := v.WheelContract(); id != want || state != "expired" {
+		t.Fatalf("after expiry: WheelContract = %q %q, want %s expired", id, state, want)
+	}
 }
