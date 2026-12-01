@@ -17,7 +17,7 @@ var sampleArgs = []string{
 	"--begin-price", "150", "--end-price", "160", "--buy-interval", "2",
 	"--profit-margin", "150", "--buy-size", "50", "--fee-pct", "0",
 	"--grid-pct", "5", "--far-pct", "12", "--hysteresis-pct", "2", "--dwell-time", "48h",
-	"--target-delta", "0.3", "--min-dte", "21", "--max-dte", "45",
+	"--max-abs-delta", "0.3", "--min-dte", "21", "--max-dte", "45",
 	"--min-premium-yield-pct", "0.5", "--min-open-interest", "100", "--max-spread-pct", "10",
 	"--reprice-step", "0.25", "--reprice-interval", "5m",
 }
@@ -57,7 +57,7 @@ func TestConfig(t *testing.T) {
 	if !k.MinPremiumYield.Equal(d("0.005")) {
 		t.Errorf("min premium yield = %s, want 0.005", k.MinPremiumYield)
 	}
-	if !k.TargetDelta.Equal(d("0.3")) || k.MinDTE != 21 || k.MaxDTE != 45 || !k.MinOpenInterest.Equal(d("100")) ||
+	if !k.MaxAbsDelta.Equal(d("0.3")) || k.MinDTE != 21 || k.MaxDTE != 45 || !k.MinOpenInterest.Equal(d("100")) ||
 		!k.MaxSpreadPct.Equal(d("10")) || !k.RepriceStep.Equal(d("0.25")) || k.RepriceInterval != 5*time.Minute {
 		t.Errorf("knobs = %+v", k)
 	}

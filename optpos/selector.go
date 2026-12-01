@@ -64,7 +64,9 @@ func NewSelector(name string, knobs *gobs.WheelKnobs) (ContractSelector, error) 
 // highest put, the lowest call) at the nearest expiry, choosing a contract
 // the constraint's Last claims only when nothing else qualifies.
 //
-// TargetDelta is not applied: chain snapshots carry no greeks.
+// MaxAbsDelta is a ceiling on the delta without its sign (a put's is
+// negative): a contract above it is filtered out, and so is one without a
+// delta. Zero means no limit.
 type KnobSelector struct {
 	knobs gobs.WheelKnobs
 	now   func() time.Time
@@ -120,6 +122,8 @@ const (
 	RejectOpenInterest = "open interest too low"
 	RejectQuote        = "no usable quote"
 	RejectSpread       = "spread too wide"
+	RejectNoDelta      = "no delta"
+	RejectDelta        = "delta too high"
 	RejectPremium      = "premium below floor"
 	RejectExcluded     = "held by a sibling"
 )
@@ -128,7 +132,7 @@ const (
 var RejectReasons = []string{
 	RejectNoID, RejectUnderlying, RejectOptionType, RejectMaxStrike, RejectMinStrike,
 	RejectContractSize, RejectExpired, RejectMinDTE, RejectMaxDTE, RejectOpenInterest,
-	RejectQuote, RejectSpread, RejectPremium, RejectExcluded,
+	RejectQuote, RejectSpread, RejectNoDelta, RejectDelta, RejectPremium, RejectExcluded,
 }
 
 // Explanation is how the selector judged a chain.
@@ -227,6 +231,14 @@ func (v *KnobSelector) candidate(now time.Time, contract *gobs.OptionContract, c
 		spreadPct := contract.Ask.Sub(contract.Bid).Mul(decimal.NewFromInt(100)).Div(mid)
 		if spreadPct.GreaterThan(v.knobs.MaxSpreadPct) {
 			return nil, RejectSpread, fmt.Sprintf("%s%% > %s%%", spreadPct.StringFixed(1), v.knobs.MaxSpreadPct)
+		}
+	}
+	if v.knobs.MaxAbsDelta.IsPositive() {
+		if contract.Delta.IsZero() {
+			return nil, RejectNoDelta, ""
+		}
+		if delta := contract.Delta.Abs(); delta.GreaterThan(v.knobs.MaxAbsDelta) {
+			return nil, RejectDelta, fmt.Sprintf("%s > %s", delta.StringFixed(3), v.knobs.MaxAbsDelta)
 		}
 	}
 	minPremium := decimal.Max(annualFloor(v.knobs.MinPremiumYield, contract.Strike, dte), minTick)

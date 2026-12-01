@@ -93,6 +93,9 @@ func checkKnobs(k *gobs.WheelKnobs) error {
 	if k.MaxDTE < 0 {
 		return fmt.Errorf("wheel max dte %d is negative", k.MaxDTE)
 	}
+	if k.MaxAbsDelta.GreaterThan(decimal.NewFromInt(1)) {
+		return fmt.Errorf("wheel max abs delta %s is above 1", k.MaxAbsDelta)
+	}
 	if k.MaxDTE > 0 && k.MaxDTE < k.MinDTE {
 		return fmt.Errorf("wheel max dte %d is below min dte %d", k.MaxDTE, k.MinDTE)
 	}
@@ -100,7 +103,7 @@ func checkKnobs(k *gobs.WheelKnobs) error {
 		name string
 		v    decimal.Decimal
 	}{
-		{"target delta", k.TargetDelta},
+		{"max abs delta", k.MaxAbsDelta},
 		{"min premium yield", k.MinPremiumYield},
 		{"min open interest", k.MinOpenInterest},
 		{"max spread pct", k.MaxSpreadPct},

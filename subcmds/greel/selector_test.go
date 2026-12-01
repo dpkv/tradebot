@@ -18,7 +18,8 @@ func TestPrintSelection(t *testing.T) {
 	near := now.Add(30 * 24 * time.Hour)
 	contract := func(id, typ, strike, bid, ask string) *gobs.OptionContract {
 		return &gobs.OptionContract{
-			ContractID: id, Underlying: "SOXL", OptionType: typ, Strike: dec(strike),
+			ContractID: id, Underlying: "SOXL", OptionType: typ, Strike: dec(strike), Delta: dec("-0.25"),
+			Theta: dec("-0.042"), ImpliedVolatility: dec("1.85"),
 			Expiry: near, ContractSize: dec("100"), Bid: dec(bid), Ask: dec(ask), OpenInterest: dec("500"),
 		}
 	}
@@ -35,15 +36,20 @@ func TestPrintSelection(t *testing.T) {
 		},
 	}
 	c := &optpos.Constraint{Underlying: "SOXL", OptionType: "PUT", MaxStrike: dec("40"), ContractSize: dec("100")}
-	k := &gobs.WheelKnobs{MinDTE: 7, MaxDTE: 45, MinPremiumYield: dec("0.04"), MinOpenInterest: dec("100"), MaxSpreadPct: dec("20"), TargetDelta: dec("0.3")}
+	k := &gobs.WheelKnobs{MinDTE: 7, MaxDTE: 45, MinPremiumYield: dec("0.04"), MinOpenInterest: dec("100"), MaxSpreadPct: dec("20"), MaxAbsDelta: dec("0.3")}
 
 	var b strings.Builder
 	printSelection(&b, x, 5, c, k, []string{"P39"}, false)
 	out := b.String()
 	for _, want := range []string{
 		"Constraint: SOXL PUT, strike <= 40, 100 shares per contract",
-		"days to expiry 7 to 45, min premium yield 4% a year",
-		"Target delta 0.3 is not applied",
+		"days to expiry 7 to 45, max abs delta 0.3, min premium yield 4% a year",
+		"Delta",
+		"-0.250",
+		"Theta",
+		"IV%",
+		"-0.042",
+		"185.0",
 		"Chain: 5 contracts, 3 filtered out, 2 remain",
 		"other option type    1",
 		"premium below floor",

@@ -40,7 +40,7 @@ type GreelerSelector struct {
 	exclude      string
 	last         string
 
-	targetDelta        decimal.Decimal
+	maxAbsDelta        decimal.Decimal
 	minDTE, maxDTE     int
 	minPremiumYieldPct decimal.Decimal
 	minOpenInterest    decimal.Decimal
@@ -63,7 +63,7 @@ func (c *GreelerSelector) Command() (string, *flag.FlagSet, cli.CmdFunc) {
 	fset.StringVar(&c.exclude, "exclude", "", "comma-separated contract IDs sibling greelers hold")
 	fset.StringVar(&c.last, "last", "", "comma-separated contract IDs the wheel epoch bought back, chosen only when nothing else qualifies")
 
-	fset.Var(decimalValue{&c.targetDelta}, "target-delta", "wanted option delta; shown only, the selector doesn't apply it")
+	fset.Var(decimalValue{&c.maxAbsDelta}, "max-abs-delta", "highest delta without its sign, for puts and calls alike; 0 means no limit")
 	fset.IntVar(&c.minDTE, "min-dte", 0, "fewest days to expiry")
 	fset.IntVar(&c.maxDTE, "max-dte", 0, "most days to expiry; 0 means no upper bound")
 	fset.Var(decimalValue{&c.minPremiumYieldPct}, "min-premium-yield-pct", "smallest premium as an annualized pct of the strike")
@@ -124,7 +124,7 @@ func (c *GreelerSelector) Run(ctx context.Context, args []string) error {
 	}
 
 	knobs := &gobs.WheelKnobs{
-		TargetDelta:     c.targetDelta,
+		MaxAbsDelta:     c.maxAbsDelta,
 		MinDTE:          c.minDTE,
 		MaxDTE:          c.maxDTE,
 		MinPremiumYield: c.minPremiumYieldPct.Div(d100),
@@ -191,11 +191,12 @@ func printSelection(w io.Writer, x *optpos.Explanation, nchain int, c *optpos.Co
 	if k.MaxDTE > 0 {
 		maxDTE = fmt.Sprint(k.MaxDTE)
 	}
-	fmt.Fprintf(w, "Knobs: days to expiry %d to %s, min premium yield %s%% a year, min open interest %s, max spread %s%% of mid\n",
-		k.MinDTE, maxDTE, k.MinPremiumYield.Mul(d100), k.MinOpenInterest, k.MaxSpreadPct)
-	if !k.TargetDelta.IsZero() {
-		fmt.Fprintf(w, "Target delta %s is not applied: the chain has no greeks.\n", k.TargetDelta)
+	maxDelta := "no limit"
+	if k.MaxAbsDelta.IsPositive() {
+		maxDelta = k.MaxAbsDelta.String()
 	}
+	fmt.Fprintf(w, "Knobs: days to expiry %d to %s, max abs delta %s, min premium yield %s%% a year, min open interest %s, max spread %s%% of mid\n",
+		k.MinDTE, maxDTE, maxDelta, k.MinPremiumYield.Mul(d100), k.MinOpenInterest, k.MaxSpreadPct)
 	fmt.Fprintln(w)
 
 	fmt.Fprintf(w, "Chain: %d contracts, %d filtered out, %d remain\n", nchain, len(x.Rejected), len(x.Candidates))
@@ -229,11 +230,12 @@ func printSelection(w io.Writer, x *optpos.Explanation, nchain int, c *optpos.Co
 			fmt.Fprintln(w, "Filtered after passing the type, strike and expiry checks:")
 		}
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "  Contract\tExpiry\tDTE\tStrike\tBid\tAsk\tOI\tReason\tDetail")
+		fmt.Fprintln(tw, "  Contract\tExpiry\tDTE\tStrike\tBid\tAsk\tDelta\tTheta\tIV%\tOI\tReason\tDetail")
 		for _, r := range shown {
 			k := r.Contract
-			fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", k.ContractID, k.Expiry.Format(time.DateOnly),
-				optpos.DTE(x.Now, k), k.Strike, k.Bid.StringFixed(2), k.Ask.StringFixed(2), k.OpenInterest, r.Reason, r.Detail)
+			fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", k.ContractID, k.Expiry.Format(time.DateOnly),
+				optpos.DTE(x.Now, k), k.Strike, k.Bid.StringFixed(2), k.Ask.StringFixed(2), k.Delta.StringFixed(3), k.Theta.StringFixed(3),
+				k.ImpliedVolatility.Mul(d100).StringFixed(1), k.OpenInterest, r.Reason, r.Detail)
 		}
 		tw.Flush()
 	}
@@ -245,7 +247,7 @@ func printSelection(w io.Writer, x *optpos.Explanation, nchain int, c *optpos.Co
 	}
 	fmt.Fprintln(w, "Remaining, in the order the selector prefers them:")
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "  #\tContract\tExpiry\tDTE\tStrike\tBid\tAsk\tMid\tSpread%\tOI\tMinPremium\tYieldAtMid%\tNote")
+	fmt.Fprintln(tw, "  #\tContract\tExpiry\tDTE\tStrike\tBid\tAsk\tMid\tSpread%\tDelta\tTheta\tIV%\tOI\tMinPremium\tYieldAtMid%\tNote")
 	for i, s := range x.Candidates {
 		k := s.Contract
 		dte := optpos.DTE(x.Now, k)
@@ -256,8 +258,9 @@ func printSelection(w io.Writer, x *optpos.Explanation, nchain int, c *optpos.Co
 		if slices.Contains(last, k.ContractID) {
 			note = "bought back"
 		}
-		fmt.Fprintf(tw, "  %d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, k.ContractID, k.Expiry.Format(time.DateOnly), dte,
-			k.Strike, k.Bid.StringFixed(2), k.Ask.StringFixed(2), mid.StringFixed(3), spread.StringFixed(1), k.OpenInterest, s.MinPremium, yield.StringFixed(1), note)
+		fmt.Fprintf(tw, "  %d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, k.ContractID, k.Expiry.Format(time.DateOnly), dte,
+			k.Strike, k.Bid.StringFixed(2), k.Ask.StringFixed(2), mid.StringFixed(3), spread.StringFixed(1), k.Delta.StringFixed(3),
+			k.Theta.StringFixed(3), k.ImpliedVolatility.Mul(d100).StringFixed(1), k.OpenInterest, s.MinPremium, yield.StringFixed(1), note)
 	}
 	tw.Flush()
 

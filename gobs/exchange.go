@@ -147,10 +147,22 @@ type OptionContract struct {
 	ContractSize decimal.Decimal
 
 	// Snapshot pricing — populated by GetOptionsChain / GetOptionsProduct.
-	Price          decimal.Decimal
-	Bid            decimal.Decimal
-	Ask            decimal.Decimal
-	Volume         decimal.Decimal
-	OpenInterest   decimal.Decimal
-	ImpliedVolatility decimal.Decimal
+	Price             decimal.Decimal
+	Bid               decimal.Decimal
+	Ask               decimal.Decimal
+	Volume            decimal.Decimal
+	OpenInterest      decimal.Decimal
+	ImpliedVolatility decimal.Decimal // a fraction: 0.85 is 85%
+
+	// The greeks, from the same snapshot; each is zero when the exchange
+	// gave none. Delta is negative for a put, and the selector filters on
+	// it (WheelKnobs.MaxAbsDelta). Theta is the per-share premium lost each
+	// day, negative for the holder; it and ImpliedVolatility are only shown
+	// by "greeler selector". Gamma, Vega and Rho have no consumer yet: they
+	// are kept for selectors or position management that may want them.
+	Delta decimal.Decimal
+	Gamma decimal.Decimal
+	Theta decimal.Decimal
+	Vega  decimal.Decimal
+	Rho   decimal.Decimal
 }

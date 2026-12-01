@@ -543,7 +543,7 @@ type GreelProgress struct {
 // these at creation.
 type WheelKnobs struct {
     // Contract selection.
-    TargetDelta     decimal.Decimal
+    MaxAbsDelta     decimal.Decimal
     MinDTE, MaxDTE  int
     MinPremiumYield decimal.Decimal
     MinOpenInterest decimal.Decimal

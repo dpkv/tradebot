@@ -235,7 +235,7 @@ type Selection struct {
     MinPremium decimal.Decimal
 }
 
-// ContractSelector picks the next contract to open. Its knobs (target-
+// ContractSelector picks the next contract to open. Its knobs (max-abs-
 // delta, dte-range, min-premium-yield, min-open-interest, max-spread-pct)
 // are injected at construction; Constraint is what varies call to call.
 type ContractSelector interface {

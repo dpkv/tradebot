@@ -51,7 +51,7 @@ func TestAddDryRunRejects(t *testing.T) {
 		"bad option":      {append([]string{"greeler", "add", "--dry-run", "--name", "x", "--option", "bogus=1"}, sampleArgs...), "bogus"},
 		"bad limit":       {append([]string{"greelladder", "add", "--dry-run", "--name", "x", "--max-contracts", "-1"}, sampleArgs...), "max-contracts"},
 		"limit twice":     {append([]string{"greelladder", "add", "--dry-run", "--name", "x", "--max-contracts", "1", "--option", "max-contracts=2"}, sampleArgs...), "both"},
-		"ladder no knobs": {append([]string{"greelladder", "add", "--dry-run", "--name", "x"}, without("--target-delta")...), "--target-delta"},
+		"ladder no knobs": {append([]string{"greelladder", "add", "--dry-run", "--name", "x"}, without("--max-abs-delta")...), "--max-abs-delta"},
 	} {
 		err := runCLI(slices.Clone(tc.args)...)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

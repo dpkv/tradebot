@@ -216,7 +216,7 @@ is mostly expiry/DTE plus liquidity guards.
 
 - **Layer 0 — presets**: `--wheel-profile=conservative|balanced|aggressive`,
   named bundles of Layer-1 knobs.
-- **Layer 1 — knobs** (defaults; presets pre-fill): `target-delta`,
+- **Layer 1 — knobs** (defaults; presets pre-fill): `max-abs-delta`,
   `dte-range`, `min-premium-yield`, `min-open-interest`, `max-spread-pct`,
   plus re-pricing: `reprice-step` (fraction of the spread, default 0.20)
   and `reprice-interval` (default 2 minutes). v2 adds `roll-dte`,

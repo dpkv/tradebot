@@ -46,7 +46,7 @@ type GreelProgress struct {
 }
 
 type WheelKnobs struct {
-	TargetDelta     decimal.Decimal
+	MaxAbsDelta     decimal.Decimal // highest |delta| to write, puts and calls alike; zero means no limit
 	MinDTE, MaxDTE  int
 	MinPremiumYield decimal.Decimal // annual fraction of the strike, over the contract's days to expiry
 	MinOpenInterest decimal.Decimal

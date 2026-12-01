@@ -45,6 +45,11 @@ func optionContractFromQuote(q *internal.OptionQuote) (*gobs.OptionContract, err
 		Volume:            q.Volume,
 		OpenInterest:      q.OpenInterest,
 		ImpliedVolatility: q.IV,
+		Delta:             q.Delta,
+		Gamma:             q.Gamma,
+		Theta:             q.Theta,
+		Vega:              q.Vega,
+		Rho:               q.Rho,
 	}, nil
 }
 

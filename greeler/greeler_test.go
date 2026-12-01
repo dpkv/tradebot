@@ -503,7 +503,7 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		"max dte below min": func(c *gobs.GreelConfig) {
 			c.WheelKnobs.MinDTE, c.WheelKnobs.MaxDTE = 30, 20
 		},
-		"negative delta":    func(c *gobs.GreelConfig) { c.WheelKnobs.TargetDelta = d("-0.1") },
+		"negative delta":    func(c *gobs.GreelConfig) { c.WheelKnobs.MaxAbsDelta = d("-0.1") },
 		"negative yield":    func(c *gobs.GreelConfig) { c.WheelKnobs.MinPremiumYield = d("-0.1") },
 		"negative interest": func(c *gobs.GreelConfig) { c.WheelKnobs.MinOpenInterest = d("-1") },
 		"negative spread":   func(c *gobs.GreelConfig) { c.WheelKnobs.MaxSpreadPct = d("-1") },
@@ -542,6 +542,18 @@ func TestCheckConfigAcceptsMeaningfulZeros(t *testing.T) {
 	c.AccountName, c.ExchangeName = "", "fake" // older configs
 	if err := CheckConfig(c); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCheckConfigRejectsMaxAbsDeltaAboveOne(t *testing.T) {
+	c := testConfig()
+	c.WheelKnobs.MaxAbsDelta = d("1.2")
+	if err := CheckConfig(c); err == nil {
+		t.Errorf("CheckConfig accepted max abs delta 1.2")
+	}
+	c.WheelKnobs.MaxAbsDelta = d("1")
+	if err := CheckConfig(c); err != nil {
+		t.Errorf("CheckConfig rejected max abs delta 1: %v", err)
 	}
 }
 

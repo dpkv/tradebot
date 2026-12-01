@@ -47,6 +47,11 @@ func TestGetOptionsChainContracts(t *testing.T) {
 		!k.Price.Equal(decimal.RequireFromString("1.2")) || !k.ImpliedVolatility.Equal(decimal.RequireFromString("0.25")) {
 		t.Fatalf("contract = %+v", k)
 	}
+	dec := decimal.RequireFromString
+	if !k.Delta.Equal(dec("0.3")) || !k.Gamma.Equal(dec("0.05")) || !k.Theta.Equal(dec("-0.04")) ||
+		!k.Vega.Equal(dec("0.12")) || !k.Rho.Equal(dec("0.01")) {
+		t.Fatalf("greeks delta %s gamma %s theta %s vega %s rho %s", k.Delta, k.Gamma, k.Theta, k.Vega, k.Rho)
+	}
 }
 
 func TestGetOptionsProduct(t *testing.T) {

@@ -67,7 +67,7 @@ func chainPair(strike string, adjusted bool) map[string]any {
 		return map[string]any{
 			"optionCategory": "STANDARD", "optionType": typ, "symbol": "AAPL",
 			"strikePrice": json.Number(strike), "bid": 1.1, "ask": 1.3,
-			"adjustedFlag": adjusted, "OptionGreeks": map[string]any{"delta": 0.3, "iv": 0.25},
+			"adjustedFlag": adjusted, "OptionGreeks": map[string]any{"delta": 0.3, "gamma": 0.05, "theta": -0.04, "vega": 0.12, "rho": 0.01, "iv": 0.25},
 		}
 	}
 	return map[string]any{"Call": side("CALL"), "Put": side("PUT")}

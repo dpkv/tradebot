@@ -245,3 +245,60 @@ func TestKnobSelectorExplain(t *testing.T) {
 		t.Errorf("Select = %v, %v; want P190", s, err)
 	}
 }
+
+// MaxAbsDelta is a ceiling on |delta|, puts' negative deltas included, and
+// rules out contracts without a delta.
+func TestKnobSelectorMaxAbsDelta(t *testing.T) {
+	now := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	near := now.Add(30 * 24 * time.Hour)
+	contract := func(id, typ, strike, delta string) *gobs.OptionContract {
+		return &gobs.OptionContract{
+			ContractID: id, Underlying: "SOXL", OptionType: typ, Strike: d(strike), Expiry: near,
+			ContractSize: d("100"), Bid: d("1.00"), Ask: d("1.05"), OpenInterest: d("500"), Delta: d(delta),
+		}
+	}
+	chain := []*gobs.OptionContract{
+		contract("P40", "PUT", "40", "-0.447"),
+		contract("P36", "PUT", "36", "-0.324"),
+		contract("P35", "PUT", "35", "-0.295"),
+		contract("P34", "PUT", "34", "0"),
+		contract("C50", "CALL", "50", "0.31"),
+		contract("C55", "CALL", "55", "0.25"),
+	}
+	sel := NewKnobSelector(&gobs.WheelKnobs{MaxAbsDelta: d("0.3")})
+	sel.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	x, err := sel.Explain(ctx, chain, &Constraint{Underlying: "SOXL", OptionType: "PUT", MaxStrike: d("40")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasons := make(map[string]string)
+	for _, r := range x.Rejected {
+		reasons[r.Contract.ContractID] = r.Reason + " " + r.Detail
+	}
+	for id, want := range map[string]string{
+		"P40": RejectDelta + " 0.447 > 0.3",
+		"P36": RejectDelta + " 0.324 > 0.3",
+		"P34": RejectNoDelta + " ",
+	} {
+		if reasons[id] != want {
+			t.Errorf("%s rejected as %q, want %q", id, reasons[id], want)
+		}
+	}
+	if len(x.Candidates) != 1 || x.Candidates[0].Contract.ContractID != "P35" {
+		t.Errorf("put candidates = %v, want only P35", x.Candidates)
+	}
+
+	got, err := sel.Select(ctx, chain, &Constraint{Underlying: "SOXL", OptionType: "CALL", MinStrike: d("45")})
+	if err != nil || got.Contract.ContractID != "C55" {
+		t.Errorf("call = %v, %v; want C55", got, err)
+	}
+
+	// Zero means no limit: the strike nearest the levels wins, delta or not.
+	sel.knobs.MaxAbsDelta = d("0")
+	got, err = sel.Select(ctx, chain, &Constraint{Underlying: "SOXL", OptionType: "PUT", MaxStrike: d("40")})
+	if err != nil || got.Contract.ContractID != "P40" {
+		t.Errorf("put without a ceiling = %v, %v; want P40", got, err)
+	}
+}

@@ -58,7 +58,7 @@ type ConfigFlags struct {
 	dwellTime     time.Duration
 	selector      string
 
-	targetDelta        decimal.Decimal
+	maxAbsDelta        decimal.Decimal
 	minDTE, maxDTE     int
 	minPremiumYieldPct decimal.Decimal
 	minOpenInterest    decimal.Decimal
@@ -72,7 +72,7 @@ type ConfigFlags struct {
 var requiredFlags = []string{
 	"account", "product",
 	"grid-pct", "far-pct",
-	"target-delta", "min-dte", "max-dte", "min-premium-yield-pct",
+	"max-abs-delta", "min-dte", "max-dte", "min-premium-yield-pct",
 	"min-open-interest", "max-spread-pct", "reprice-step", "reprice-interval",
 }
 
@@ -110,7 +110,7 @@ func (f *ConfigFlags) SetFlags(fset *flag.FlagSet) {
 	fset.DurationVar(&f.dwellTime, "dwell-time", 0, "how long spot must stay in a zone before a flip")
 	fset.StringVar(&f.selector, "contract-selector", "", "registered contract selector; empty means the default")
 
-	fset.Var(decimalValue{&f.targetDelta}, "target-delta", "wanted option delta (required)")
+	fset.Var(decimalValue{&f.maxAbsDelta}, "max-abs-delta", "highest delta without its sign to write, for puts and calls alike; 0 means no limit (required)")
 	fset.IntVar(&f.minDTE, "min-dte", 0, "fewest days to expiry for a written option (required)")
 	fset.IntVar(&f.maxDTE, "max-dte", 0, "most days to expiry; 0 means no upper bound (required)")
 	fset.Var(decimalValue{&f.minPremiumYieldPct}, "min-premium-yield-pct", "smallest premium as an annualized pct of the strike (required)")
@@ -162,7 +162,7 @@ func (f *ConfigFlags) Config() (*gobs.GreelConfig, error) {
 		DwellTime:        f.dwellTime,
 		ContractSelector: f.selector,
 		WheelKnobs: &gobs.WheelKnobs{
-			TargetDelta:     f.targetDelta,
+			MaxAbsDelta:     f.maxAbsDelta,
 			MinDTE:          f.minDTE,
 			MaxDTE:          f.maxDTE,
 			MinPremiumYield: f.minPremiumYieldPct.Div(d100),
