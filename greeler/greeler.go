@@ -52,10 +52,41 @@ type position interface {
 type epoch struct {
 	gobs.GreelEpoch
 
-	position position             // wheel epochs; nil until loaded
-	facts    *optpos.Facts        // wheel epochs; what accounting reads, guarded by mu
-	optType  string               // current wheel epoch: "PUT" or "CALL", in memory only
-	limiters [][]*limiter.Limiter // grid epochs; index-aligned with LevelLimiterIDs
+	positions []position           // wheel epochs; index-aligned with PositionIDs, nil until loaded
+	facts     []*optpos.Facts      // wheel epochs; index-aligned with PositionIDs, what accounting reads, guarded by mu
+	optType   string               // current wheel epoch: "PUT" or "CALL", in memory only
+	limiters  [][]*limiter.Limiter // grid epochs; index-aligned with LevelLimiterIDs
+}
+
+// position is the wheel epoch's last position: the only one that can be
+// open, assigned, expired or unfilled. Nil until loaded.
+func (e *epoch) position() position {
+	if len(e.positions) == 0 {
+		return nil
+	}
+	return e.positions[len(e.positions)-1]
+}
+
+// lastFacts is the last position's facts, nil if not read yet. Called
+// with mu held.
+func (e *epoch) lastFacts() *optpos.Facts {
+	if len(e.facts) == 0 {
+		return nil
+	}
+	return e.facts[len(e.facts)-1]
+}
+
+// positionID is the wheel epoch's last position's UID.
+func (e *epoch) positionID() string {
+	if len(e.PositionIDs) == 0 {
+		return ""
+	}
+	return e.PositionIDs[len(e.PositionIDs)-1]
+}
+
+// positionUID names wheel epoch ei's n-th position.
+func positionUID(greeler string, ei, n int) string {
+	return path.Join(greeler, fmt.Sprintf("epoch-%06d/pos-%03d", ei, n))
 }
 
 // Greeler runs one greel: it derives per-level posture from spot, limiter
@@ -91,9 +122,11 @@ type Greeler struct {
 	freezeGridOpt, freezeWheelOpt, retireOpt bool
 
 	// manualApprovalOpt is wheel-approval=manual; approver is the runtime's
-	// Approver while Run has it set, handed to every position.
+	// Approver while Run has it set, handed to every position, as is
+	// messenger.
 	manualApprovalOpt bool
 	approver          approval.Approver
+	messenger         optpos.Messenger
 
 	// opened is true once Abandon reported the current position's opening
 	// order filled; in memory only.
@@ -164,6 +197,7 @@ func (v *Greeler) setDefaults() {
 	v.newPosition = func(uid string, optEx exchange.OptionsAccount, db kv.Database) position {
 		p := optpos.New(uid, v.cfg.AccountName, v.cfg.ProductID, v.selector, v.cfg.WheelKnobs, optEx, db)
 		p.SetApprover(v.approver, v.uid)
+		p.SetMessenger(v.messenger)
 		return p
 	}
 	v.loadPosition = func(ctx context.Context, uid string, r kv.Reader, optEx exchange.OptionsAccount, db kv.Database) (position, error) {
@@ -172,6 +206,7 @@ func (v *Greeler) setDefaults() {
 			return nil, err
 		}
 		p.SetApprover(v.approver, v.uid)
+		p.SetMessenger(v.messenger)
 		return p, nil
 	}
 }
@@ -233,12 +268,16 @@ func (v *Greeler) SetAdmit(admit func(optionType string, exposure decimal.Decima
 
 // Commitment is the option the current wheel epoch writes, "PUT" or
 // "CALL", and its exposure, or "" in grid mode or once the position has
-// ended. Like HeldContract, it is known from New or Load on.
+// ended. A position bought back still counts: the next one replaces it.
+// Like HeldContract, it is known from New or Load on.
 func (v *Greeler) Commitment() (optionType string, exposure decimal.Decimal) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	e := v.epochs[len(v.epochs)-1]
-	if e.Mode != "wheel" || (e.facts != nil && e.facts.Outcome != "") {
+	if e.Mode != "wheel" {
+		return "", decimal.Zero
+	}
+	if f := e.lastFacts(); f != nil && f.Outcome != "" && f.Outcome != "closed" {
 		return "", decimal.Zero
 	}
 	return e.optType, v.exposure(e.optType)
@@ -313,6 +352,7 @@ func (v *Greeler) Save(ctx context.Context, rw kv.ReadWriter) error {
 	epochs := make([]*gobs.GreelEpoch, 0, len(v.epochs))
 	for _, e := range v.epochs {
 		ge := e.GreelEpoch
+		ge.PositionIDs = append([]string(nil), e.PositionIDs...)
 		ge.LevelLimiterIDs = nil
 		if e.LevelLimiterIDs != nil {
 			ge.LevelLimiterIDs = make([][]string, len(e.LevelLimiterIDs))
@@ -385,16 +425,18 @@ func Load(ctx context.Context, uid string, r kv.Reader) (*Greeler, error) {
 				}
 			}
 		case "wheel":
-			if e.PositionID == "" {
+			if len(e.PositionIDs) == 0 {
 				return nil, fmt.Errorf("greeler wheel epoch %d has no position", i)
 			}
 			// Read here too, so a greeler that isn't running still accounts
 			// for its positions; Run keeps them current.
-			facts, err := optpos.ReadFacts(ctx, e.PositionID, r)
-			if err != nil {
-				return nil, fmt.Errorf("could not read greeler %s position %s: %w", uid, e.PositionID, err)
+			for _, id := range e.PositionIDs {
+				facts, err := optpos.ReadFacts(ctx, id, r)
+				if err != nil {
+					return nil, fmt.Errorf("could not read greeler %s position %s: %w", uid, id, err)
+				}
+				e.facts = append(e.facts, facts)
 			}
-			e.facts = facts
 		default:
 			return nil, fmt.Errorf("greeler epoch %d has invalid mode %q", i, e.Mode)
 		}
@@ -409,9 +451,9 @@ func Load(ctx context.Context, uid string, r kv.Reader) (*Greeler, error) {
 	// loaded the position (and even if Run fails first), so read them from
 	// the saved records.
 	if last := v.epochs[len(v.epochs)-1]; last.Mode == "wheel" {
-		held, err := optpos.HeldContractID(ctx, last.PositionID, r)
+		held, err := optpos.HeldContractID(ctx, last.positionID(), r)
 		if err != nil {
-			return nil, fmt.Errorf("could not read greeler %s position %s: %w", uid, last.PositionID, err)
+			return nil, fmt.Errorf("could not read greeler %s position %s: %w", uid, last.positionID(), err)
 		}
 		v.held = held
 		optType, err := v.wheelType()

@@ -103,6 +103,10 @@ alongside `PositionIDs`, it's a replacement that carries strictly more
 information: filtering `Epochs` for `Mode == "wheel"` and collecting
 `PositionID` reproduces exactly what `PositionIDs` gave before.
 
+(Later, buyback-story.md turned each wheel epoch's single `PositionID` into
+its own `PositionIDs` list, so a buy-back can move the epoch on to the next
+contract. The discussion below predates that and names the single field.)
+
 - **Time in mode and transition traversal become a single pass:** walk
   `Epochs` once; each entry's duration is the next entry's `StartAt` (or
   `now`, for the last one) minus its own — no `EndAt` field.
@@ -436,10 +440,11 @@ type OptPositionProgress struct {
 
     // Outcome is empty while open, and while settling (past
     // Contract.Expiry, before the broker reports how it ended —
-    // scenario 5). Exactly one of "expired" | "assigned" | "unfilled"
-    // once terminal: "expired"/"assigned" only from broker truth,
-    // "unfilled" when the greeler abandons a position whose opening
-    // order never filled. v2 adds "closed".
+    // scenario 5). Exactly one of "expired" | "assigned" | "closed" |
+    // "unfilled" once terminal: "expired"/"assigned"/"closed" only from
+    // broker truth, "unfilled" when the greeler abandons a position whose
+    // opening order never filled. "closed" carries a CloseFact
+    // (buyback-story.md).
     Outcome   string
     OutcomeAt time.Time
 
@@ -558,16 +563,19 @@ type GreelEpoch struct {
 
     // StartAt is when this epoch began. No EndAt: an epoch's duration
     // is the next epoch's StartAt (or now, for the last one) minus its
-    // own. Write-once, like PositionID below — unlike PendingFlip/
-    // PendingFlipAt and LevelLimiterIDs, which mutate while this is
-    // the last (open) epoch and freeze once it isn't (scenario 3a: the
+    // own. Write-once — unlike PositionIDs, PendingFlip/PendingFlipAt
+    // and LevelLimiterIDs, which mutate while this is the last (open)
+    // epoch and freeze once it isn't (scenario 3a: the
     // real invariant is "closed epochs are frozen," not "every field
     // write-once").
     StartAt time.Time
 
-    // PositionID is set iff Mode == "wheel" — the position covering
-    // this epoch. Empty for "grid" epochs.
-    PositionID string
+    // PositionIDs is set iff Mode == "wheel": the epoch's positions in
+    // order, one contract each, named <greeler>/epoch-%06d/pos-%03d.
+    // Every one but the last ended "closed" — a buy-back moves the epoch
+    // on to its next position (buyback-story.md). Empty for "grid"
+    // epochs.
+    PositionIDs []string
 
     // PendingFlip/PendingFlipAt track a not-yet-committed transition
     // attempt: which flip direction ("wheel-put" | "wheel-call" |

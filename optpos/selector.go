@@ -61,7 +61,8 @@ func NewSelector(name string, knobs *gobs.WheelKnobs) (ContractSelector, error) 
 
 // KnobSelector is the default selector. It filters the chain by the
 // constraint and the knobs, then picks the strike nearest the levels (the
-// highest put, the lowest call) at the nearest expiry.
+// highest put, the lowest call) at the nearest expiry, choosing a contract
+// the constraint's Last claims only when nothing else qualifies.
 //
 // TargetDelta is not applied: chain snapshots carry no greeks.
 type KnobSelector struct {
@@ -99,6 +100,12 @@ func (v *KnobSelector) Select(ctx context.Context, chain []*gobs.OptionContract,
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i].Contract, candidates[j].Contract
+		// Contracts the epoch bought back come after every other one.
+		if c.Last != nil {
+			if la, lb := c.Last(a.ContractID), c.Last(b.ContractID); la != lb {
+				return lb
+			}
+		}
 		if !a.Expiry.Equal(b.Expiry) {
 			return a.Expiry.Before(b.Expiry)
 		}

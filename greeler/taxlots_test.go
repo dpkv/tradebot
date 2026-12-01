@@ -87,13 +87,13 @@ func (b *lotsBuilder) limiter(side, size, filled string, lots ...string) *limite
 // position, as under Run, or only its saved facts, as after Load.
 func (b *lotsBuilder) assigned(shares string, loaded bool) {
 	fact := &gobs.AssignmentFact{Key: "tx", Shares: d(shares), Price: d("100")}
-	e := &epoch{GreelEpoch: gobs.GreelEpoch{Mode: "wheel", PositionID: "pos"}}
+	e := &epoch{GreelEpoch: gobs.GreelEpoch{Mode: "wheel", PositionIDs: []string{"pos"}}}
 	if loaded {
 		p := &fakePosition{uid: "pos"}
 		p.settle("assigned", fact)
-		e.position = p
+		e.positions = []position{p}
 	} else {
-		e.facts = &optpos.Facts{Outcome: "assigned", Assignment: fact}
+		e.facts = []*optpos.Facts{{Outcome: "assigned", Assignment: fact}}
 	}
 	b.v.epochs = append(b.v.epochs, e, b.v.newGridEpoch(b.v.now()))
 }
@@ -255,13 +255,13 @@ func TestCalledLevelLots(t *testing.T) {
 
 func TestSellSourcesNeedsPositions(t *testing.T) {
 	b := newLotsBuilder(t)
-	b.v.epochs = append(b.v.epochs, &epoch{GreelEpoch: gobs.GreelEpoch{Mode: "wheel", PositionID: "pos"}})
+	b.v.epochs = append(b.v.epochs, &epoch{GreelEpoch: gobs.GreelEpoch{Mode: "wheel", PositionIDs: []string{"pos"}}})
 	if _, err := b.v.sellSources(0, nil); err == nil {
 		t.Error("no error for a wheel epoch with nothing loaded")
 	}
 	p := &fakePosition{uid: "pos"}
 	p.settle("assigned", nil)
-	b.v.epochs[1].position = p
+	b.v.epochs[1].positions = []position{p}
 	if _, err := b.v.sellSources(0, nil); err == nil {
 		t.Error("no error for an assignment without a fact")
 	}

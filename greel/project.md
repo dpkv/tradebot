@@ -192,15 +192,17 @@ derived from the contract (as `Limiter` derives buy/sell from its point).
 - Born: sell-to-open via `optlimiter` (contract picked by injected selector).
   The contract is re-selected at each session start while the opening order
   hasn't filled.
-- Lives (v1): holds until settlement. Past expiry the position is
-  *settling*: waiting for broker truth.
-- Dies: exactly one terminal outcome — `expired` | `assigned` (broker
-  truth) | `unfilled` (the greeler abandoned it before its opening order
-  ever filled) — recorded truthfully, forever. Never owns collateral or
-  stock.
+- Lives (v1): holds until settlement or a manual buy-back. Past expiry the
+  position is *settling*: waiting for broker truth.
+- Dies: exactly one terminal outcome — `expired` | `assigned` | `closed`
+  (broker truth; `closed` is a buy-back) | `unfilled` (the greeler
+  abandoned it before its opening order ever filled) — recorded
+  truthfully, forever. Never owns collateral or stock. A `closed` position
+  is followed by the next one in the same wheel epoch
+  (buyback-story.md).
 - v2: a `RollPolicy` decides, each check, whether to hold, close
   (buy-to-close — profit-take or loss-close), or roll (one atomic broker
-  order); adds the `closed` outcome.
+  order).
 
 A future standalone classic-wheel bot (`wheeler` — the name fits there, since
 that job runs the full cycle) would compose `optpos.Position` components the

@@ -96,6 +96,10 @@ func (v *Greeler) Run(ctx context.Context, rt *trader.Runtime) (status error) {
 		return fmt.Errorf("greeler %s needs product %s: %w", v.uid, v.cfg.ProductID, os.ErrInvalid)
 	}
 	v.approver = nil
+	v.messenger = nil
+	if rt.Messenger != nil {
+		v.messenger = rt.Messenger
+	}
 	if v.manualApprovalOpt {
 		if rt.Approver == nil {
 			return fmt.Errorf("greeler %s has wheel-approval=manual but the runtime has no approver: %w", v.uid, os.ErrInvalid)
@@ -103,12 +107,15 @@ func (v *Greeler) Run(ctx context.Context, rt *trader.Runtime) (status error) {
 		v.approver = rt.Approver
 	}
 	if v.loaded {
-		// A position loaded by an earlier Run was handed that Run's approver.
-		if last := v.current(); last.Mode == "wheel" && last.position != nil {
-			if p, ok := last.position.(interface {
+		// A position loaded by an earlier Run was handed that Run's approver
+		// and messenger.
+		if last := v.current(); last.Mode == "wheel" && last.position() != nil {
+			if p, ok := last.position().(interface {
 				SetApprover(approval.Approver, string)
+				SetMessenger(optpos.Messenger)
 			}); ok {
 				p.SetApprover(v.approver, v.uid)
+				p.SetMessenger(v.messenger)
 			}
 		}
 	}
@@ -176,7 +183,7 @@ func (v *Greeler) Run(ctx context.Context, rt *trader.Runtime) (status error) {
 	}
 }
 
-// loadChildren loads every wheel epoch's position, once. Load has already
+// loadChildren loads every wheel epoch's positions, once. Load has already
 // loaded the grid epochs' limiters; positions need the options exchange.
 func (v *Greeler) loadChildren(ctx context.Context, db kv.Database, optEx exchange.OptionsAccount) error {
 	if v.loaded {
@@ -186,17 +193,23 @@ func (v *Greeler) loadChildren(ctx context.Context, db kv.Database, optEx exchan
 		for _, e := range v.epochs {
 			switch e.Mode {
 			case "wheel":
-				pos, err := v.loadPosition(ctx, e.PositionID, r, optEx, db)
-				if err != nil {
-					return fmt.Errorf("could not load greeler %s position %s: %w", v.uid, e.PositionID, err)
+				var positions []position
+				for _, id := range e.PositionIDs {
+					pos, err := v.loadPosition(ctx, id, r, optEx, db)
+					if err != nil {
+						return fmt.Errorf("could not load greeler %s position %s: %w", v.uid, id, err)
+					}
+					positions = append(positions, pos)
 				}
-				e.position = pos
+				v.mu.Lock()
+				e.positions = positions
+				v.mu.Unlock()
 			}
 		}
 		v.loaded = true
 		var pos position
 		if last := v.current(); last.Mode == "wheel" {
-			pos = last.position
+			pos = last.position()
 		}
 		v.updateHeld(pos)
 		return nil
@@ -211,7 +224,9 @@ func (v *Greeler) current() *epoch {
 
 // fold replays every epoch in order: grid epochs add their limiters' fills,
 // and each assigned wheel epoch moves its shares into (put) or out of
-// (call) the levels, lowest level first. It returns each level's holding.
+// (call) the levels, lowest level first. Only a wheel epoch's last position
+// can be assigned; the ones before it were bought back. It returns each
+// level's holding.
 func (v *Greeler) fold() ([]decimal.Decimal, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -230,13 +245,14 @@ func (v *Greeler) fold() ([]decimal.Decimal, error) {
 				}
 			}
 		case "wheel":
-			if e.position == nil {
+			pos := e.position()
+			if pos == nil {
 				return nil, fmt.Errorf("greeler %s epoch %d position is not loaded", v.uid, ei)
 			}
-			if e.position.Outcome() != "assigned" {
+			if pos.Outcome() != "assigned" {
 				continue
 			}
-			fact := e.position.Assignment()
+			fact := pos.Assignment()
 			if fact == nil {
 				return nil, fmt.Errorf("greeler %s epoch %d position is assigned without a fact", v.uid, ei)
 			}
@@ -466,10 +482,12 @@ func (v *Greeler) hasLiveOrders(e *epoch) bool {
 }
 
 // constraint is the greeler's constraint with the current spot, which
-// approval requests show.
+// approval requests show, and the contracts the wheel epoch bought back,
+// which the selector chooses last.
 func (r *runner) constraint(optionType string) *optpos.Constraint {
 	c := r.v.constraint(optionType)
 	c.Spot = r.spot
+	c.Last = r.v.boughtBack()
 	return c
 }
 
@@ -552,12 +570,13 @@ func (r *runner) flipToWheel(ctx context.Context, now time.Time, flip string) er
 
 	optionType := optionType(flip)
 	v.mu.Lock()
-	uid := path.Join(v.uid, fmt.Sprintf("pos-%06d", len(v.epochs)))
+	uid := positionUID(v.uid, len(v.epochs), 0)
 	v.mu.Unlock()
 	pos := v.newPosition(uid, r.optEx, r.rt.Database)
 	ne := &epoch{
-		GreelEpoch: gobs.GreelEpoch{Mode: "wheel", StartAt: now, PositionID: uid},
-		position:   pos,
+		GreelEpoch: gobs.GreelEpoch{Mode: "wheel", StartAt: now, PositionIDs: []string{uid}},
+		positions:  []position{pos},
+		facts:      []*optpos.Facts{nil},
 		optType:    optionType,
 	}
 	v.appendEpoch(ne)
@@ -586,16 +605,16 @@ func (r *runner) flipToWheel(ctx context.Context, now time.Time, flip string) er
 func (r *runner) stepWheel(ctx context.Context, now time.Time, holdings []decimal.Decimal) error {
 	v := r.v
 	e := v.current()
-	pos := e.position
+	pos := e.position()
+
+	// The levels haven't moved since the flip: all flat for a put, all full
+	// for a call. A buy-back moves no shares either.
+	optionType := "CALL"
+	if allZero(holdings) {
+		optionType = "PUT"
+	}
 
 	if pos.Outcome() == "" {
-		// The levels haven't moved since the flip: all flat for a put, all
-		// full for a call.
-		optionType := "CALL"
-		if allZero(holdings) {
-			optionType = "PUT"
-		}
-
 		if !v.opened {
 			want := ""
 			if v.backToGrid(optionType, r.spot) {
@@ -631,6 +650,9 @@ func (r *runner) stepWheel(ctx context.Context, now time.Time, holdings []decima
 	}
 
 	v.updateHeld(pos)
+	if pos.Outcome() == "closed" && !v.freezeWheelOpt && !v.retireOpt {
+		return r.nextPosition(ctx, now, e, pos, optionType)
+	}
 	ne := v.newGridEpoch(now)
 	v.appendEpoch(ne)
 	if err := kv.WithReadWriter(ctx, r.rt.Database, v.Save); err != nil {
@@ -638,7 +660,10 @@ func (r *runner) stepWheel(ctx context.Context, now time.Time, holdings []decima
 		slog.Warn("could not save grid epoch (will retry)", "greeler", v, "err", err)
 		return nil
 	}
-	if fact := pos.Assignment(); fact != nil {
+	if bb := closeFact(pos); bb != nil {
+		slog.Info("option position was bought back; back to grid mode as wheel writing is off", "greeler", v, "position", pos.UID(), "cost", bb.Cost)
+		r.notify(ctx, now, "Greeler %s bought back %s for $%s; back to grid mode, since freeze=wheel or retire is set (%s).", v.uid, contractName(pos), bb.Cost.StringFixed(2), v.cfg.AccountName)
+	} else if fact := pos.Assignment(); fact != nil {
 		slog.Info("option position was assigned; back to grid mode", "greeler", v, "position", pos.UID(), "shares", fact.Shares, "strike", fact.Price)
 		r.notify(ctx, now, "Greeler %s was assigned %s shares of %s at %s (%s).", v.uid, fact.Shares, v.cfg.ProductID, fact.Price.StringFixed(2), v.cfg.AccountName)
 	} else {
@@ -646,6 +671,97 @@ func (r *runner) stepWheel(ctx context.Context, now time.Time, holdings []decima
 		r.notify(ctx, now, "Greeler %s option position on %s ended %s (%s).", v.uid, v.cfg.ProductID, pos.Outcome(), v.cfg.AccountName)
 	}
 	return nil
+}
+
+// nextPosition moves wheel epoch e on from prev, which was bought back, to
+// a new position writing the same option type. The new position is saved
+// under the epoch before it can place an order, so a restart that finds the
+// epoch's last position closed does this step then. The dwell clock and
+// the ladder's risk gates aren't involved: the greeler never left the
+// wheel, and one contract replaces another (greel/buyback-story.md).
+func (r *runner) nextPosition(ctx context.Context, now time.Time, e *epoch, prev position, optionType string) error {
+	v := r.v
+	v.mu.Lock()
+	ei := len(v.epochs) - 1
+	uid := positionUID(v.uid, ei, len(e.PositionIDs))
+	v.mu.Unlock()
+	pos := v.newPosition(uid, r.optEx, r.rt.Database)
+
+	v.mu.Lock()
+	e.PositionIDs = append(e.PositionIDs, uid)
+	e.positions = append(e.positions, pos)
+	e.facts = append(e.facts, nil)
+	v.mu.Unlock()
+	if err := kv.WithReadWriter(ctx, r.rt.Database, func(ctx context.Context, rw kv.ReadWriter) error {
+		if err := pos.Save(ctx, rw); err != nil {
+			return err
+		}
+		return v.Save(ctx, rw)
+	}); err != nil {
+		v.mu.Lock()
+		e.PositionIDs = e.PositionIDs[:len(e.PositionIDs)-1]
+		e.positions = e.positions[:len(e.positions)-1]
+		e.facts = e.facts[:len(e.facts)-1]
+		v.mu.Unlock()
+		slog.Warn("could not save the next wheel position (will retry)", "greeler", v, "err", err)
+		return nil
+	}
+	v.opened = false
+	cost := decimal.Zero
+	if bb := closeFact(prev); bb != nil {
+		cost = bb.Cost
+	}
+	slog.Info("option position was bought back; writing the next one", "greeler", v, "closed", prev.UID(), "position", uid, "cost", cost, "option-type", optionType)
+	r.notify(ctx, now, "Greeler %s bought back %s for $%s; writing the next %s on %s (%s).", v.uid, contractName(prev), cost.StringFixed(2), optionType, v.cfg.ProductID, v.cfg.AccountName)
+
+	// Check opens it later if this fails.
+	err := pos.Open(ctx, r.fctx, r.constraint(optionType))
+	v.updateHeld(pos)
+	if err != nil {
+		slog.Warn("could not open option position (will retry)", "greeler", v, "position", uid, "err", err)
+	}
+	return nil
+}
+
+// closeFact is pos's buy-back, nil unless it ended "closed".
+func closeFact(pos position) *gobs.CloseFact {
+	if pos.Outcome() != "closed" {
+		return nil
+	}
+	return pos.Facts().Close
+}
+
+// contractName is pos's contract for an alert.
+func contractName(pos position) string {
+	if c := pos.Contract(); c != nil {
+		return c.ContractID
+	}
+	return pos.UID()
+}
+
+// boughtBack reports the contracts the current wheel epoch bought back, for
+// the selector to choose last; nil when there are none.
+func (v *Greeler) boughtBack() func(contractID string) bool {
+	v.mu.Lock()
+	e := v.epochs[len(v.epochs)-1]
+	positions := append([]position(nil), e.positions...)
+	v.mu.Unlock()
+	if e.Mode != "wheel" {
+		return nil
+	}
+	closed := make(map[string]bool)
+	for _, p := range positions {
+		if p == nil || p.Outcome() != "closed" {
+			continue
+		}
+		if c := p.Contract(); c != nil {
+			closed[c.ContractID] = true
+		}
+	}
+	if len(closed) == 0 {
+		return nil
+	}
+	return func(contractID string) bool { return closed[contractID] }
 }
 
 // armLevels resumes each level's unfinished limiter or starts its next one:
@@ -831,12 +947,13 @@ func (r *runner) finished(level int, rl *running) {
 // order working at the broker.
 func (r *runner) stopPosition(ctx context.Context) error {
 	e := r.v.current()
-	if e.Mode != "wheel" || e.position == nil {
+	pos := e.position()
+	if e.Mode != "wheel" || pos == nil {
 		return nil
 	}
-	if err := e.position.Stop(context.WithoutCancel(ctx)); err != nil {
-		slog.Error("could not stop option position before quitting", "greeler", r.v, "position", e.position.UID(), "err", err)
-		return fmt.Errorf("could not stop greeler %s position %s: %w", r.v.uid, e.position.UID(), err)
+	if err := pos.Stop(context.WithoutCancel(ctx)); err != nil {
+		slog.Error("could not stop option position before quitting", "greeler", r.v, "position", pos.UID(), "err", err)
+		return fmt.Errorf("could not stop greeler %s position %s: %w", r.v.uid, pos.UID(), err)
 	}
 	return nil
 }

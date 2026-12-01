@@ -112,6 +112,12 @@ func (ea *ExchangeAccount) GetOptionsSettlement(ctx context.Context, contractID 
 	return ea.exchange.client.getOptionsSettlement(ctx, ea.account, contractID)
 }
 
+// GetOptionHolding returns how many contracts of contractID this account
+// holds short, from the latest portfolio snapshot.
+func (ea *ExchangeAccount) GetOptionHolding(ctx context.Context, contractID string) (decimal.Decimal, error) {
+	return ea.exchange.client.GetOptionHolding(ctx, ea.account.AccountID, contractID)
+}
+
 // GetStockHolding returns how many shares of the symbol this account holds,
 // settled or not. It implements greelladder.StockHoldings.
 func (ea *ExchangeAccount) GetStockHolding(ctx context.Context, productID string) (decimal.Decimal, error) {
@@ -195,12 +201,19 @@ const (
 	settlementOpen     = "open"
 	settlementAssigned = "assigned"
 	settlementExpired  = "expired"
+	settlementClosed   = "closed"
+)
+
+// Transaction kinds that aren't outcomes on their own.
+const (
+	kindSold   = "sold"   // an opening sale ("Sold Short")
+	kindBought = "bought" // a closing buy ("Bought To Cover", assumed)
 )
 
 // settlementKind classifies a transaction type on the contract: "assigned",
-// "expired", "trade" (an opening sale or a closing buy) or "" for a type
-// we don't know. E*TRADE doesn't document the strings, so substrings are
-// matched to survive the likely spellings.
+// "expired", "sold", "bought" or "" for a type we don't know. E*TRADE
+// doesn't document the strings, so substrings are matched to survive the
+// likely spellings.
 func settlementKind(txType string) string {
 	t := strings.ToLower(txType)
 	switch {
@@ -208,8 +221,10 @@ func settlementKind(txType string) string {
 		return settlementAssigned
 	case strings.Contains(t, "expir"):
 		return settlementExpired
-	case strings.Contains(t, "bought"), strings.Contains(t, "sold"):
-		return "trade"
+	case strings.Contains(t, "bought"):
+		return kindBought
+	case strings.Contains(t, "sold"):
+		return kindSold
 	}
 	return ""
 }
@@ -223,9 +238,12 @@ func isContractTransaction(tx *internal.Transaction, k *contract) bool {
 
 // getOptionsSettlement reads the account's transactions over the
 // SettlementLookback and reports the contract "assigned" or "expired" from
-// an explicit broker record, else "open". When both appear (a position
-// partly assigned and the rest expired) the answer is "assigned", with the
-// assigned count, since that moves shares. A transaction on the contract of
+// an explicit broker record, else "closed" when buys cover every contract
+// sold, else "open". When both appear (a position partly assigned and the
+// rest expired) the answer is "assigned", with the assigned count, since
+// that moves shares. A "closed" answer is the last buy's: its ID, date,
+// contracts, cost and fee, since a contract bought back and later written
+// again shows the earlier round trip too. A transaction on the contract of
 // a type we don't know is logged and sent as an alert once per process; the
 // answer stays "open" until a person looks, which keeps the position
 // settling.
@@ -241,13 +259,22 @@ func (c *Client) getOptionsSettlement(ctx context.Context, account autologin.Acc
 	}
 
 	results := map[string]*exchange.OptionsSettlement{}
+	var sold, bought decimal.Decimal
+	var lastBuy *internal.Transaction
 	for _, tx := range txs {
 		if !isContractTransaction(tx, k) {
 			continue
 		}
 		kind := settlementKind(tx.Type)
 		switch kind {
-		case "trade":
+		case kindSold:
+			sold = sold.Add(tx.Quantity.Abs())
+			continue
+		case kindBought:
+			bought = bought.Add(tx.Quantity.Abs())
+			if lastBuy == nil || tx.DateMilli >= lastBuy.DateMilli {
+				lastBuy = tx
+			}
 			continue
 		case "":
 			c.alertUnknownSettlement(ctx, account, contractID, tx)
@@ -270,6 +297,17 @@ func (c *Client) getOptionsSettlement(ctx context.Context, account autologin.Acc
 	}
 	if r, ok := results[settlementExpired]; ok {
 		return r, nil
+	}
+	if lastBuy != nil && bought.GreaterThanOrEqual(sold) {
+		contracts := lastBuy.Quantity.Abs()
+		return &exchange.OptionsSettlement{
+			Status:    settlementClosed,
+			Key:       lastBuy.ID,
+			Contracts: contracts,
+			Cost:      contracts.Mul(lastBuy.Price).Mul(contractSize),
+			Fee:       lastBuy.Fee,
+			At:        time.UnixMilli(lastBuy.DateMilli),
+		}, nil
 	}
 	return &exchange.OptionsSettlement{Status: settlementOpen}, nil
 }
@@ -309,6 +347,33 @@ func (c *Client) GetStockHolding(ctx context.Context, accountID, symbol string) 
 	for _, p := range positions {
 		if p.isEquity() && strings.EqualFold(p.Product.Symbol, symbol) {
 			sum = sum.Add(p.Quantity)
+		}
+	}
+	return sum, nil
+}
+
+// GetOptionHolding returns how many contracts of contractID the account
+// holds short, from the latest portfolio snapshot (refreshed every minute by
+// goTrackPortfolio), fetching the portfolio only when there is no snapshot
+// yet. No short position is zero, not an error.
+func (c *Client) GetOptionHolding(ctx context.Context, accountID, contractID string) (decimal.Decimal, error) {
+	k, err := parseContractID(contractID)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	if _, err := c.creds.Load().GetAccountIDKey(accountID); err != nil {
+		return decimal.Zero, err
+	}
+	positions, ok := c.positionsMap.Load(accountID)
+	if !ok {
+		if positions, err = c.refreshPortfolio(ctx, accountID); err != nil {
+			return decimal.Zero, fmt.Errorf("etrade: could not fetch portfolio for option holding: %w", err)
+		}
+	}
+	var sum decimal.Decimal
+	for _, p := range positions {
+		if p.isContract(k) && strings.EqualFold(p.PositionType, "SHORT") {
+			sum = sum.Add(p.Quantity.Abs())
 		}
 	}
 	return sum, nil

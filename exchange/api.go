@@ -234,6 +234,12 @@ type OptionsAccount interface {
 	// disappearing from the account.
 	GetOptionsSettlement(ctx context.Context, contractID string) (*OptionsSettlement, error)
 
+	// GetOptionHolding returns how many contracts of contractID this
+	// account holds short, from a recent portfolio snapshot; zero if none.
+	// It only says when to ask GetOptionsSettlement: a contract missing
+	// from the portfolio isn't an outcome.
+	GetOptionHolding(ctx context.Context, contractID string) (decimal.Decimal, error)
+
 	// GetOptionsOrderByClientID finds an options order this account placed
 	// with the given client ID, including filled and canceled ones. Returns
 	// os.ErrNotExist if no such order was ever placed. Crash recovery
@@ -244,9 +250,13 @@ type OptionsAccount interface {
 
 // OptionsSettlement is broker truth about a contract this account wrote.
 type OptionsSettlement struct {
-	Status    string          // "open" | "assigned" | "expired"
-	Key       string          // broker transaction ID, for assigned/expired
-	Contracts decimal.Decimal // contracts assigned or expired
-	Fee       decimal.Decimal // assignment fee, if the broker charges one
+	Status    string          // "open" | "assigned" | "expired" | "closed"
+	Key       string          // broker transaction ID, for assigned/expired/closed
+	Contracts decimal.Decimal // contracts assigned, expired or bought back
+	Fee       decimal.Decimal // assignment fee, if the broker charges one; buy-back fees
 	At        time.Time
+
+	// Cost is what the buy-back paid, in dollars, fees excluded; "closed"
+	// only.
+	Cost decimal.Decimal
 }

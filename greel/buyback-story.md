@@ -127,7 +127,9 @@ The holding is the absolute quantity of a `SHORT` position. (TODO 3:
 confirm the portfolio's field names and quantity sign.)
 
 `Check` compares it with the contracts the position sold, on every call
-while the sale has filled and expiry hasn't come:
+while the sale has filled and expiry hasn't come, from `holdingGrace` (5
+minutes) after the sale's last fill: a snapshot taken just before the fill
+doesn't show the contract yet.
 
 - **Still held in full:** nothing to do; the hourly settlement check runs
   as today.
@@ -151,10 +153,12 @@ type OptionsSettlement struct {
 }
 ```
 
-`Key` is the latest buy's transaction ID, `At` its date, `Fee` the buys'
-fees summed. Precedence stays: `assigned`, then `expired`, then `closed`,
-then `open`. A contract the account no longer holds can't be assigned
-later, so in practice only one applies.
+Sales ("sold" in the type) and buys are counted over the lookback: the
+contract is `closed` once the buys cover every contract sold. So a contract
+bought back and written again stays `open` until its second buy-back.
+`Key`, `At`, `Contracts`, `Fee` and `Cost` (contracts × price × 100) are
+the last buy's. Precedence stays: `assigned`, then `expired`, then
+`closed`, then `open`.
 
 Only broker records decide the outcome, as today: the portfolio only says
 *when to look*. If the holding is gone but no transaction has posted yet,
@@ -220,9 +224,9 @@ Every candidate `Last` claims sorts after every one it doesn't; within
 each group the order is unchanged. A closed contract is picked only when
 nothing else passes the filters.
 
-The greeler builds the set from the current epoch's `closed` positions,
-read from saved records, so it needs no new state. It empties when the
-epoch ends. The ladder's `Exclude` still applies first: a closed contract
+The greeler builds the set from the contracts of the current epoch's
+`closed` positions, which it has loaded, so it needs no new state. It
+empties when the epoch ends. The ladder's `Exclude` still applies first: a closed contract
 isn't held, so a sibling may hold it, in which case it's excluded
 outright.
 
@@ -232,10 +236,12 @@ A closed position's premium and its buy-back both count, and the premium
 is no longer open:
 
 - `optpos.Facts` gains `Close *gobs.CloseFact`, read from the position's
-  record like `Assignment`.
-- `gobs.Summary` gains `BuybackValue` and `BuybackFees`. `Profit` subtracts
-  them: premium kept is premium minus buy-backs minus every fee. They don't
-  count toward `FeePct`'s traded value, which stays stock and premium.
+  record like `Assignment`, and `ContractID`.
+- `gobs.Summary` and `trader.Summary` gain `BuybackValue` and
+  `BuybackFees`. `Profit` subtracts them: premium kept is premium minus
+  buy-backs minus every fee. `Fees` includes the buy-back fees, but the
+  buy-back value doesn't count toward `FeePct`'s traded value, which stays
+  stock and premium.
 - `fills` and `addPremiums` walk every position of every wheel epoch, not
   one per epoch. An epoch's premiums are counted as open only while its
   position is the open one; a closed position's are realized.
@@ -248,6 +254,8 @@ Through the messenger, once per process each:
 - a close recorded: "Greeler X bought back SOXL 2026-12-11 40 PUT for
   $Y; writing the next PUT.";
 - a partial buy-back (scenario 4), which stays open until a person looks.
+  optpos sends it, through the messenger the greeler hands each position
+  (`SetMessenger`, like `SetApprover`).
 
 ### 9. How v2 rolls fit
 
@@ -284,11 +292,11 @@ Open for the roll story, not this one:
 | Change | Where |
 |---|---|
 | `GreelEpoch.PositionIDs` replaces `PositionID`; UIDs `epoch-%06d/pos-%03d` | `gobs/greeler.go`, `greeler/greeler.go`, `greeler/run.go` (`flipToWheel`) |
-| `CloseFact`, `Outcome` "closed", `Summary.Buyback*` | `gobs/optpos.go`, `gobs/summary.go` |
+| `CloseFact`, `Outcome` "closed", `Summary.Buyback*` | `gobs/optpos.go`, `gobs/summary.go`, `trader/summary.go` |
 | `GetOptionHolding` on `OptionsAccount`; option fields on `portfolioPosition.Product` | `exchange/api.go`, `etrade/client.go`, `etrade/option_account.go` |
 | Settlement status `closed` with `Cost`; `bought` split from `sold` in `settlementKind` | `exchange/api.go`, `etrade/option_account.go` |
 | Close detection in `Check`; `closed` outcome in `checkSettlement` | `optpos/optpos.go` |
-| `Facts.Close` | `optpos/facts.go` |
+| `Facts.Close`, `Facts.ContractID` | `optpos/facts.go` |
 | `Constraint.Last`, sorted last in `Select` | `optpos/optpos.go`, `optpos/selector.go` |
 | Next position on `closed`; epoch helpers for "last position" | `greeler/run.go`, `greeler/greeler.go` |
 | Every position in `fills`, `addPremiums`, `refreshFacts`; `Buyback*` in status | `greeler/accounting.go`, `greeler/status.go` |

@@ -26,19 +26,29 @@ import (
 // snapshot. Run calls it after each step, from the goroutine that drives
 // the positions.
 func (v *Greeler) refreshFacts() {
+	type item struct {
+		e   *epoch
+		i   int
+		pos position
+	}
 	v.mu.Lock()
-	var stale []*epoch
+	var stale []item
 	for _, e := range v.epochs {
-		if e.position != nil && (e.facts == nil || e.facts.Outcome == "") {
-			stale = append(stale, e)
+		for len(e.facts) < len(e.positions) {
+			e.facts = append(e.facts, nil)
+		}
+		for i, p := range e.positions {
+			if p != nil && (e.facts[i] == nil || e.facts[i].Outcome == "") {
+				stale = append(stale, item{e, i, p})
+			}
 		}
 	}
 	v.mu.Unlock()
 
-	for _, e := range stale {
-		facts := e.position.Facts()
+	for _, it := range stale {
+		facts := it.pos.Facts()
 		v.mu.Lock()
-		e.facts = facts
+		it.e.facts[it.i] = facts
 		v.mu.Unlock()
 	}
 }
@@ -54,19 +64,19 @@ type fill struct {
 }
 
 // fills replays the epochs, oldest first, into per-level fills and the
-// premiums of every wheel epoch with its position's outcome.
+// facts of every wheel epoch's positions.
 func (v *Greeler) fills(r *timerange.Range) ([][]*fill, []*optpos.Facts, error) {
 	// Copy what the replay needs; Run may append epochs meanwhile.
 	type snap struct {
 		mode     string
 		limiters [][]*limiter.Limiter
-		uid      string
-		facts    *optpos.Facts
+		uids     []string
+		facts    []*optpos.Facts
 	}
 	v.mu.Lock()
 	snaps := make([]snap, 0, len(v.epochs))
 	for _, e := range v.epochs {
-		sn := snap{mode: e.Mode, uid: e.PositionID, facts: e.facts}
+		sn := snap{mode: e.Mode, uids: append([]string(nil), e.PositionIDs...), facts: append([]*optpos.Facts(nil), e.facts...)}
 		for _, ls := range e.limiters {
 			sn.limiters = append(sn.limiters, append([]*limiter.Limiter(nil), ls...))
 		}
@@ -89,20 +99,26 @@ func (v *Greeler) fills(r *timerange.Range) ([][]*fill, []*optpos.Facts, error) 
 					levels[i] = append(levels[i], &fill{buy: l.IsBuy(), sum: sum, inRange: inRange(sum.EndAt)})
 				}
 			}
-		case e.facts != nil:
-			facts = append(facts, e.facts)
-			fact := e.facts.Assignment
-			if e.facts.Outcome != "assigned" || fact == nil {
-				continue
-			}
-			total := fact.Shares.Abs()
-			parts, err := v.attribute(total)
-			if err != nil {
-				return nil, nil, fmt.Errorf("greeler %s position %s: %w", v.uid, e.uid, err)
-			}
-			for i, part := range parts {
-				if part.IsPositive() {
-					levels[i] = append(levels[i], v.assignedFill(e.uid, fact, e.facts.OutcomeAt, part, total, inRange(e.facts.OutcomeAt), i))
+		default:
+			for pi, f := range e.facts {
+				if f == nil {
+					continue
+				}
+				facts = append(facts, f)
+				fact := f.Assignment
+				if f.Outcome != "assigned" || fact == nil {
+					continue
+				}
+				uid := e.uids[pi]
+				total := fact.Shares.Abs()
+				parts, err := v.attribute(total)
+				if err != nil {
+					return nil, nil, fmt.Errorf("greeler %s position %s: %w", v.uid, uid, err)
+				}
+				for i, part := range parts {
+					if part.IsPositive() {
+						levels[i] = append(levels[i], v.assignedFill(uid, fact, f.OutcomeAt, part, total, inRange(f.OutcomeAt), i))
+					}
 				}
 			}
 		}
@@ -224,9 +240,13 @@ func addLevel(s *gobs.Summary, fills []*fill) {
 }
 
 // addPremiums adds every premium filled in the range, holding out of
-// profit the ones whose position hasn't ended.
+// profit the ones whose position hasn't ended, and every buy-back made in
+// the range.
 func addPremiums(s *gobs.Summary, facts []*optpos.Facts, r *timerange.Range) {
 	for _, f := range facts {
+		if c := f.Close; c != nil && f.Outcome == "closed" && (r == nil || r.InRange(f.OutcomeAt)) {
+			s.Add(&gobs.Summary{BeginAt: f.OutcomeAt, EndAt: f.OutcomeAt, BuybackValue: c.Cost, BuybackFees: c.Fee})
+		}
 		for _, p := range f.Premiums {
 			if r != nil && !r.InRange(p.At) {
 				continue

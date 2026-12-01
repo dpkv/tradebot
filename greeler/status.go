@@ -57,6 +57,9 @@ func (v *Greeler) Status(period *timerange.Range) *trader.Status {
 			PremiumValue:     gs.PremiumValue,
 			OpenPremiumFees:  gs.OpenPremiumFees,
 			OpenPremiumValue: gs.OpenPremiumValue,
+
+			BuybackFees:  gs.BuybackFees,
+			BuybackValue: gs.BuybackValue,
 		},
 	}
 	s.Budget = v.BudgetAt(s.FeePct())

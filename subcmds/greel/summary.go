@@ -141,7 +141,8 @@ can be selected by name or uid as arguments; all are selected when no
 arguments are given. Use -f with one of json|table|template to pick the
 output format. PremiumValue is all option premium collected;
 OpenPremiumValue is the part whose position hasn't settled yet, which
-doesn't count toward profit until it does.
+doesn't count toward profit until it does. BuybackValue is what buying
+written contracts back cost, which profit subtracts.
 
 EXAMPLES
 
@@ -160,8 +161,8 @@ func (c *summaryCmd) Command() (string, *flag.FlagSet, cli.CmdFunc) {
 	fset.StringVar(&c.states, "states", "", "When non-empty filters out jobs by their state")
 	fset.StringVar(&c.format, "f", "table", "Printed output format (table|json|template)")
 	fset.StringVar(&c.templateForm, "template-form", "", "Golang text/template for printing summary")
-	fset.StringVar(&c.tableColumns, "table-columns", "Name,State,ProductID,BeginAt,EndAt,Budget,Profit,ReturnPct,NumDays,APR,NumBuys,NumSells,PremiumValue,OpenPremiumValue,BoughtFees,BoughtValue,SoldFees,SoldValue,UnsoldFees,UnsoldSize,UnsoldValue", "Columns to print in the table form")
-	fset.StringVar(&c.tableTotalColumns, "table-total-columns", "Profit,PremiumValue,OpenPremiumValue,BoughtFees,BoughtValue,SoldFees,SoldValue,UnsoldFees,UnsoldValue", "Columns to print in the table totals line")
+	fset.StringVar(&c.tableColumns, "table-columns", "Name,State,ProductID,BeginAt,EndAt,Budget,Profit,ReturnPct,NumDays,APR,NumBuys,NumSells,PremiumValue,OpenPremiumValue,BuybackValue,BoughtFees,BoughtValue,SoldFees,SoldValue,UnsoldFees,UnsoldSize,UnsoldValue", "Columns to print in the table form")
+	fset.StringVar(&c.tableTotalColumns, "table-total-columns", "Profit,PremiumValue,OpenPremiumValue,BuybackValue,BoughtFees,BoughtValue,SoldFees,SoldValue,UnsoldFees,UnsoldValue", "Columns to print in the table totals line")
 	fset.BoolVar(&c.skipUninteresting, "skip-uninteresting", true, "When false, summary info is printed for all jobs")
 	return "summary", fset, cli.CmdFunc(c.run)
 }

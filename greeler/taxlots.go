@@ -125,24 +125,24 @@ func (v *Greeler) sellSources(level int, stop *limiter.Limiter) (*sources, error
 	return s, nil
 }
 
-// assignment is wheel epoch e's assignment, nil if it wasn't assigned. It
-// reads the position once Run has loaded it, else the saved facts. Called
-// with mu held.
+// assignment is wheel epoch e's assignment, nil if it wasn't assigned:
+// only its last position can be. It reads the position once Run has loaded
+// it, else the saved facts. Called with mu held.
 func (v *Greeler) assignment(ei int, e *epoch) (*gobs.AssignmentFact, error) {
-	switch {
-	case e.position != nil:
-		if e.position.Outcome() != "assigned" {
+	switch pos, facts := e.position(), e.lastFacts(); {
+	case pos != nil:
+		if pos.Outcome() != "assigned" {
 			return nil, nil
 		}
-		if fact := e.position.Assignment(); fact != nil {
+		if fact := pos.Assignment(); fact != nil {
 			return fact, nil
 		}
-	case e.facts != nil:
-		if e.facts.Outcome != "assigned" {
+	case facts != nil:
+		if facts.Outcome != "assigned" {
 			return nil, nil
 		}
-		if e.facts.Assignment != nil {
-			return e.facts.Assignment, nil
+		if facts.Assignment != nil {
+			return facts.Assignment, nil
 		}
 	default:
 		return nil, fmt.Errorf("greeler %s epoch %d position is not loaded", v.uid, ei)
@@ -252,10 +252,10 @@ func (r *runner) assignedLots(ctx context.Context, level int, shares []*assigned
 			if lot, err = r.findAssignedLot(ctx, finder, a.epoch); err != nil {
 				facts := v.epochFacts(a.epoch)
 				if deadline := assignedLotDeadline(facts.OutcomeAt); v.now().Before(deadline) {
-					slog.Warn("could not find an assignment's tax lot yet (will retry)", "greeler", v, "level", level, "position", a.epoch.PositionID, "until", deadline, "err", err)
+					slog.Warn("could not find an assignment's tax lot yet (will retry)", "greeler", v, "level", level, "position", a.epoch.positionID(), "until", deadline, "err", err)
 					return nil, false, false
 				}
-				slog.Warn("could not find an assignment's tax lot; selling by the account's default lot method", "greeler", v, "level", level, "position", a.epoch.PositionID, "err", err)
+				slog.Warn("could not find an assignment's tax lot; selling by the account's default lot method", "greeler", v, "level", level, "position", a.epoch.positionID(), "err", err)
 				r.notify(ctx, v.now(), "Greeler %s could not find the tax lot of its assignment (%v); level %d sells %s by the account's default lot method (%s).", v.uid, err, level, v.cfg.ProductID, v.cfg.AccountName)
 				return nil, true, false
 			}
@@ -271,7 +271,7 @@ func (r *runner) findAssignedLot(ctx context.Context, finder exchange.AssignedLo
 	v := r.v
 	facts := v.epochFacts(e)
 	if facts == nil || facts.Assignment == nil {
-		return "", fmt.Errorf("position %s has no assignment", e.PositionID)
+		return "", fmt.Errorf("position %s has no assignment", e.positionID())
 	}
 	shares := facts.Assignment.Shares
 	var kept decimal.Decimal
@@ -292,19 +292,21 @@ func (r *runner) findAssignedLot(ctx context.Context, finder exchange.AssignedLo
 		v.mu.Unlock()
 		return "", err
 	}
-	slog.Info("found an assignment's tax lot", "greeler", v, "position", e.PositionID, "lot", lot, "basis", basis)
+	slog.Info("found an assignment's tax lot", "greeler", v, "position", e.positionID(), "lot", lot, "basis", basis)
 	return lot, nil
 }
 
-// epochFacts is wheel epoch e's position facts: from the position once Run
-// has loaded it, else the saved ones.
+// epochFacts is wheel epoch e's last position's facts: from the position
+// once Run has loaded it, else the saved ones.
 func (v *Greeler) epochFacts(e *epoch) *optpos.Facts {
-	if e.position != nil {
-		return e.position.Facts()
-	}
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	return e.facts
+	pos := e.position()
+	facts := e.lastFacts()
+	v.mu.Unlock()
+	if pos != nil {
+		return pos.Facts()
+	}
+	return facts
 }
 
 // calledLots is the lots a level that a call assignment left partly held

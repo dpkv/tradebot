@@ -97,6 +97,14 @@ type portfolioPosition struct {
 		// Symbol is the underlying for an option position.
 		Symbol       string `json:"symbol"`
 		SecurityType string `json:"securityType"` // "EQ", "OPTN", ...
+
+		// The contract, for an option position. Named as in transactions;
+		// unconfirmed for the portfolio (greel/buyback-story.md, TODO 3).
+		CallPut     string          `json:"callPut"`
+		ExpiryYear  internal.Int64  `json:"expiryYear"`
+		ExpiryMonth internal.Int64  `json:"expiryMonth"`
+		ExpiryDay   internal.Int64  `json:"expiryDay"`
+		StrikePrice decimal.Decimal `json:"strikePrice"`
 	} `json:"Product"`
 
 	// Quantity is the number of shares, or contracts for an option.
@@ -109,6 +117,14 @@ type portfolioPosition struct {
 // taken as stock, which is what positions were before the field was read.
 func (p *portfolioPosition) isEquity() bool {
 	return p.Product.SecurityType == "" || strings.EqualFold(p.Product.SecurityType, "EQ")
+}
+
+// isContract reports whether the position is the option contract k.
+func (p *portfolioPosition) isContract(k *contract) bool {
+	pr := &p.Product
+	return strings.EqualFold(pr.SecurityType, "OPTN") && strings.EqualFold(pr.Symbol, k.Root) &&
+		strings.EqualFold(pr.CallPut, k.CallPut) && int(pr.ExpiryYear) == k.Year &&
+		int(pr.ExpiryMonth) == k.Month && int(pr.ExpiryDay) == k.Day && pr.StrikePrice.Equal(k.Strike)
 }
 
 type positionLotsResponseWrapper struct {

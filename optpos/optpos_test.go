@@ -45,6 +45,11 @@ type fakeExchange struct {
 	settlements map[string]*exchange.OptionsSettlement
 	nsettle     int
 
+	// holdings overrides the short contracts the account holds; a contract
+	// not in it holds what its orders filled.
+	holdings map[string]decimal.Decimal
+	nholding int
+
 	// fillAtOrBelow fills an order on placement when its price is at or below.
 	fillAtOrBelow decimal.Decimal
 	// failPlaceAfter places the order but returns an error, like a timeout.
@@ -80,6 +85,7 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 		t:           t,
 		products:    make(map[string]*fakeProduct),
 		settlements: make(map[string]*exchange.OptionsSettlement),
+		holdings:    make(map[string]decimal.Decimal),
 		now:         time.Now,
 	}
 	for _, c := range []struct{ id, typ, strike string }{{putA, "PUT", "200"}, {putB, "PUT", "190"}, {callA, "CALL", "220"}} {
@@ -147,6 +153,22 @@ func (f *fakeExchange) GetOptionsSettlement(ctx context.Context, contractID stri
 		return &dup, nil
 	}
 	return &exchange.OptionsSettlement{Status: "open"}, nil
+}
+
+func (f *fakeExchange) GetOptionHolding(ctx context.Context, contractID string) (decimal.Decimal, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nholding++
+	if h, ok := f.holdings[contractID]; ok {
+		return h, nil
+	}
+	var held decimal.Decimal
+	if p, ok := f.products[contractID]; ok {
+		for _, o := range p.orders {
+			held = held.Add(o.FilledSize)
+		}
+	}
+	return held, nil
 }
 
 func (f *fakeExchange) GetOptionsOrderByClientID(ctx context.Context, clientID uuid.UUID) (exchange.OrderDetail, error) {
@@ -592,6 +614,134 @@ func TestCheckSettlement(t *testing.T) {
 				t.Errorf("Check after outcome: err %v calls %d legs %v", err, e.ex.settlementCalls()-calls, w.legIDs)
 			}
 		})
+	}
+}
+
+// testMessenger records alerts.
+type testMessenger struct {
+	mu   sync.Mutex
+	msgs []string
+}
+
+func (m *testMessenger) SendMessage(_ context.Context, _ time.Time, f string, args ...any) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.msgs = append(m.msgs, fmt.Sprintf(f, args...))
+}
+
+func (f *fakeExchange) setHolding(contractID, n string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holdings[contractID] = d(n)
+}
+
+func TestCheckDetectsBuyBack(t *testing.T) {
+	e := newTestEnv(t)
+	fctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := context.Background()
+	c := putConstraint()
+
+	v := e.openFilled(fctx, "p1", c)
+	if err := v.Check(ctx, fctx, c); err != nil {
+		t.Fatal(err)
+	}
+	calls := e.ex.settlementCalls()
+
+	// Still held: settlement waits for its hourly check.
+	e.clock.Set(e.clock.Now().Add(10 * time.Minute))
+	if err := v.Check(ctx, fctx, c); err != nil || e.ex.settlementCalls() != calls {
+		t.Fatalf("Check while held: err %v settlement calls %d", err, e.ex.settlementCalls()-calls)
+	}
+
+	// The contract left the account: settlement is asked at once, then
+	// every closeCheckInterval until the buy-back's transaction posts.
+	e.ex.setHolding(putA, "0")
+	e.clock.Set(e.clock.Now().Add(time.Minute))
+	if err := v.Check(ctx, fctx, c); err != nil || e.ex.settlementCalls() != calls+1 || v.Outcome() != "" {
+		t.Fatalf("Check once gone: err %v settlement calls %d outcome %q", err, e.ex.settlementCalls()-calls, v.Outcome())
+	}
+	e.clock.Set(e.clock.Now().Add(time.Minute))
+	if err := v.Check(ctx, fctx, c); err != nil || e.ex.settlementCalls() != calls+1 {
+		t.Fatalf("Check a minute later: err %v settlement calls %d", err, e.ex.settlementCalls()-calls)
+	}
+	e.clock.Set(e.clock.Now().Add(closeCheckInterval))
+	if err := v.Check(ctx, fctx, c); err != nil || e.ex.settlementCalls() != calls+2 {
+		t.Fatalf("Check after closeCheckInterval: err %v settlement calls %d", err, e.ex.settlementCalls()-calls)
+	}
+
+	at := e.clock.Now()
+	e.ex.settle(putA, &exchange.OptionsSettlement{Status: "closed", Key: "tx9", Contracts: d("1"), Cost: d("40"), Fee: d("0.65"), At: at})
+	e.clock.Set(e.clock.Now().Add(closeCheckInterval))
+	if err := v.Check(ctx, fctx, c); err != nil {
+		t.Fatal(err)
+	}
+	isWant := func(f *gobs.CloseFact) bool {
+		return f != nil && f.Key == "tx9" && f.Contracts.Equal(d("1")) && f.Cost.Equal(d("40")) && f.Fee.Equal(d("0.65"))
+	}
+	if v.Outcome() != "closed" || !isWant(v.CloseFact()) {
+		t.Fatalf("outcome %q close %+v", v.Outcome(), v.CloseFact())
+	}
+
+	// Saved, and read back by the facts accounting uses.
+	w := e.load("p1")
+	if w.Outcome() != "closed" || !w.OutcomeAt().Equal(at) || !isWant(w.CloseFact()) {
+		t.Fatalf("loaded outcome %q at %s close %+v", w.Outcome(), w.OutcomeAt(), w.CloseFact())
+	}
+	var facts *Facts
+	if err := kv.WithReader(ctx, e.db, func(ctx context.Context, r kv.Reader) (err error) {
+		facts, err = ReadFacts(ctx, "p1", r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !isWant(facts.Close) || facts.ContractID != putA || len(facts.Premiums) != 1 {
+		t.Fatalf("facts = %+v", facts)
+	}
+}
+
+func TestCheckHoldingWaitsForSnapshot(t *testing.T) {
+	e := newTestEnv(t)
+	fctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := context.Background()
+	c := putConstraint()
+
+	// A snapshot taken before the sale filled doesn't hold the contract yet;
+	// within holdingGrace that isn't taken for a buy-back.
+	e.ex.setHolding(putA, "0")
+	v := e.openFilled(fctx, "p1", c)
+	if err := v.Check(ctx, fctx, c); err != nil {
+		t.Fatal(err)
+	}
+	calls := e.ex.settlementCalls()
+	e.clock.Set(e.clock.Now().Add(time.Minute))
+	if err := v.Check(ctx, fctx, c); err != nil || v.gone || e.ex.settlementCalls() != calls {
+		t.Fatalf("Check within grace: err %v gone %v settlement calls %d", err, v.gone, e.ex.settlementCalls()-calls)
+	}
+}
+
+func TestCheckAlertsPartialBuyBack(t *testing.T) {
+	e := newTestEnv(t)
+	fctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx := context.Background()
+	c := putConstraint()
+	c.NumContracts = d("2")
+
+	v := e.openFilled(fctx, "p1", c)
+	m := new(testMessenger)
+	v.SetMessenger(m)
+	e.ex.setHolding(putA, "1")
+	for i := 0; i < 3; i++ {
+		e.clock.Set(e.clock.Now().Add(10 * time.Minute))
+		if err := v.Check(ctx, fctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Alerted once; the position stays open and isn't treated as closing.
+	if len(m.msgs) != 1 || v.Outcome() != "" || v.gone {
+		t.Fatalf("alerts %q outcome %q gone %v", m.msgs, v.Outcome(), v.gone)
 	}
 }
 

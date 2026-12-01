@@ -112,7 +112,7 @@ func TestSummaryCallCycle(t *testing.T) {
 	if v.Mode() != "wheel" {
 		t.Fatalf("did not flip to a call")
 	}
-	pos := e.positions[v.current().PositionID]
+	pos := e.positions[v.current().positionID()]
 	pos.mu.Lock()
 	pos.premiums = []*optpos.Premium{{At: time.Now(), Value: d("80"), Fee: d("1")}}
 	pos.outcome, pos.outcomeAt = "assigned", time.Now()

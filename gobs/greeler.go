@@ -60,7 +60,11 @@ type GreelEpoch struct {
 	Mode    string // "grid" or "wheel"
 	StartAt time.Time
 
-	PositionID string // wheel epochs only
+	// PositionIDs are the wheel epoch's positions in order, one contract
+	// each. Every one but the last ended "closed": a buy-back moves the
+	// epoch on to its next position (greel/buyback-story.md). Wheel epochs
+	// only.
+	PositionIDs []string
 
 	// AssignedLot is the tax lot a put assignment brought in, once the
 	// greeler has found it; wheel epochs whose put was assigned only.

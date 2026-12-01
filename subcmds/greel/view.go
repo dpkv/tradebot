@@ -87,6 +87,7 @@ func printSummary(w io.Writer, s *trader.Status) {
 	fmt.Fprintln(w, "OversoldValue", s.OversoldValue.StringFixed(5), "Fees", s.OversoldFees.StringFixed(5), "Size", s.OversoldSize.StringFixed(5))
 	fmt.Fprintln(w, "PremiumValue", s.PremiumValue.StringFixed(5), "Fees", s.PremiumFees.StringFixed(5))
 	fmt.Fprintln(w, "OpenPremiumValue", s.OpenPremiumValue.StringFixed(5), "Fees", s.OpenPremiumFees.StringFixed(5))
+	fmt.Fprintln(w, "BuybackValue", s.BuybackValue.StringFixed(5), "Fees", s.BuybackFees.StringFixed(5))
 }
 
 // printGreelerState prints a greeler's mode, current epoch, pending flip

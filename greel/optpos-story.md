@@ -124,6 +124,11 @@ position record:
   merely disappearing from the account — absence alone could be a
   reporting lag.
 - **`"unfilled"`**: `Abandon` (scenario 3).
+- **`"closed"`**: the operator bought the contract back by hand. The
+  portfolio snapshot shows the contract has left the account, and the
+  settlement check then reports a buy covering the sale. `Outcome`,
+  `OutcomeAt` and the `Close` fact (transaction key, contracts, cost,
+  fee) are set in one transaction (buyback-story.md).
 
 Once `Outcome` is set, `Legs` is frozen and `Check` is a no-op.
 
@@ -180,9 +185,11 @@ then:
 - `Check` re-asks `Decide` while a leg is in flight: same action → leave
   it; different action → stop it (leaving a zero-fill leg, as v1 already
   allows).
-- New outcome `"closed"` (the position's own buy-to-close filled). A roll
-  is one atomic leg (optlimiter-story v2 notes); `Contract` is refreshed
-  when it fills.
+- The `"closed"` outcome exists already for manual buy-backs
+  (buyback-story.md); the position's own buy-to-close records it too. A
+  roll is **not** one position refreshing its contract: it is position N
+  ending `closed` and position N+1 appended already sold, in the same wheel
+  epoch (buyback-story.md scenario 9).
 - Knobs: `roll-dte`, `profit-take-pct`, `loss-close-multiple`.
 
 ---

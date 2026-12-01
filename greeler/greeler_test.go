@@ -226,6 +226,7 @@ type fakePosition struct {
 	outcome    string
 	outcomeAt  time.Time
 	assignment *gobs.AssignmentFact
+	closeFact  *gobs.CloseFact
 	premiums   []*optpos.Premium
 	contract   *gobs.OptionContract // set by Open
 	filled     bool                 // the opening order filled; Abandon fails
@@ -258,7 +259,7 @@ func (p *fakePosition) Contract() *gobs.OptionContract {
 func (p *fakePosition) Facts() *optpos.Facts {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return &optpos.Facts{Outcome: p.outcome, OutcomeAt: p.outcomeAt, Assignment: p.assignment, Premiums: p.premiums}
+	return &optpos.Facts{Outcome: p.outcome, OutcomeAt: p.outcomeAt, Assignment: p.assignment, Close: p.closeFact, Premiums: p.premiums}
 }
 
 func (p *fakePosition) Open(ctx, fctx context.Context, c *optpos.Constraint) error {
@@ -305,7 +306,7 @@ func (p *fakePosition) Save(ctx context.Context, rw kv.ReadWriter) error {
 	defer p.mu.Unlock()
 	gv := &gobs.OptPositionState{V1: &gobs.OptPositionStateV1{
 		Config:   &gobs.OptPositionConfig{ExchangeName: "fake", Underlying: "AAPL"},
-		Progress: &gobs.OptPositionProgress{Outcome: p.outcome, OutcomeAt: p.outcomeAt, Assignment: p.assignment},
+		Progress: &gobs.OptPositionProgress{Outcome: p.outcome, OutcomeAt: p.outcomeAt, Assignment: p.assignment, Close: p.closeFact},
 	}}
 	return kvutil.Set(ctx, rw, path.Join(optpos.DefaultKeyspace, p.uid), gv)
 }
@@ -782,7 +783,7 @@ func flipToPut(t *testing.T, e *testEnv, v *Greeler, r *runner) *fakePosition {
 	if v.Mode() != "wheel" {
 		t.Fatalf("did not flip after the dwell time")
 	}
-	return e.positions[v.current().PositionID]
+	return e.positions[v.current().positionID()]
 }
 
 func TestFlipToWheelPut(t *testing.T) {
@@ -794,7 +795,7 @@ func TestFlipToWheelPut(t *testing.T) {
 	if len(pos.opens) != 1 || pos.opens[0].OptionType != "PUT" || !pos.opens[0].MaxStrike.Equal(d("100")) || !pos.opens[0].ContractSize.Equal(d("100")) {
 		t.Fatalf("opens = %+v", pos.opens)
 	}
-	if path.Base(pos.uid) != "pos-000001" {
+	if want := v.uid + "/epoch-000001/pos-000"; pos.uid != want {
 		t.Errorf("position uid = %s", pos.uid)
 	}
 	if id, known := v.HeldContract(); !known || id != pos.uid+"/contract" {
@@ -802,7 +803,7 @@ func TestFlipToWheelPut(t *testing.T) {
 	}
 	// The wheel epoch and the position were saved ahead of Open.
 	w := e.reload(v)
-	if w.Mode() != "wheel" || w.epochs[1].PositionID != pos.uid {
+	if w.Mode() != "wheel" || w.epochs[1].positionID() != pos.uid {
 		t.Fatalf("persisted epochs = %+v", w.epochs)
 	}
 	if _, err := kvutil.GetDB[gobs.OptPositionState](context.Background(), e.db, path.Join(optpos.DefaultKeyspace, pos.uid)); err != nil {
@@ -1172,7 +1173,7 @@ func TestCallAssignedEmptiesLevels(t *testing.T) {
 	if v.Mode() != "wheel" {
 		t.Fatalf("did not flip to a call")
 	}
-	pos := e.positions[v.current().PositionID]
+	pos := e.positions[v.current().positionID()]
 	if len(pos.opens) != 1 || pos.opens[0].OptionType != "CALL" || !pos.opens[0].MinStrike.Equal(d("104")) {
 		t.Fatalf("opens = %+v", pos.opens)
 	}
@@ -1335,7 +1336,7 @@ func TestRangedSummarySkipsUnfilledSell(t *testing.T) {
 	if v.Mode() != "wheel" || len(e.stock.live()) != 0 {
 		t.Fatalf("mode %s with %d live orders; want a call and no orders", v.Mode(), len(e.stock.live()))
 	}
-	e.positions[v.current().PositionID].settle("expired", nil)
+	e.positions[v.current().positionID()].settle("expired", nil)
 	e.step(r, "80")
 	if v.Mode() != "grid" {
 		t.Fatalf("mode %s after the call expired", v.Mode())

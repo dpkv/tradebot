@@ -227,7 +227,7 @@ func (v *Position) checkProposal(ctx, fctx context.Context, c *Constraint) error
 		}
 		if status.Final {
 			v.proposal = nil
-			if err := v.finish(ctx, "unfilled", v.now(), nil); err != nil {
+			if err := v.finish(ctx, "unfilled", v.now(), nil, nil); err != nil {
 				v.proposal = p
 				return err
 			}

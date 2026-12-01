@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Deepak Vankadaru
 
 // Package optpos implements one written-option position: opened by a
-// sell-to-open and held until the broker settles it (v1).
+// sell-to-open and held until the broker settles it or the operator buys
+// it back (greel/buyback-story.md).
 package optpos
 
 import (
@@ -29,6 +30,16 @@ const DefaultKeyspace = "/optpositions/"
 // settlementInterval is how often Check asks the broker how the contract
 // stands.
 const settlementInterval = time.Hour
+
+// closeCheckInterval is how often Check asks the broker how the contract
+// stands while the account no longer holds it: a buy-back waiting for its
+// transaction to post.
+const closeCheckInterval = 5 * time.Minute
+
+// holdingGrace is how long after the sale's last fill Check trusts the
+// portfolio to show the contract. A snapshot taken just before the fill
+// doesn't have it yet.
+const holdingGrace = 5 * time.Minute
 
 // retryDelay is how long Check waits before selecting again after Open or
 // a re-selection failed, or restarting an attempt that failed, and how long
@@ -65,6 +76,10 @@ type Constraint struct {
 	// when the greeler runs standalone.
 	Exclude func(contractID string) bool
 
+	// Last reports contracts to choose only when nothing else qualifies:
+	// the ones the wheel epoch already bought back. Nil means none.
+	Last func(contractID string) bool
+
 	// Spot is the underlying's price when the constraint was built; it only
 	// goes into approval requests. Zero if unknown.
 	Spot decimal.Decimal
@@ -93,9 +108,14 @@ type attempt struct {
 	err    error // the leg's Run result, valid once done is closed
 }
 
+// Messenger sends an operator alert; trader.Messenger satisfies it.
+type Messenger interface {
+	SendMessage(ctx context.Context, at time.Time, format string, args ...any)
+}
+
 // Position is one written-option position: opened by a sell-to-open,
-// held until settled (v1). Component, not a job — driven by its owning
-// greeler, which calls its methods from one goroutine.
+// held until settled or bought back. Component, not a job — driven by its
+// owning greeler, which calls its methods from one goroutine.
 type Position struct {
 	uid          string
 	accountName  string
@@ -112,6 +132,7 @@ type Position struct {
 	outcome    string
 	outcomeAt  time.Time
 	assignment *gobs.AssignmentFact
+	closeFact  *gobs.CloseFact
 
 	leg     *optlimiter.OptLimiter  // last attempt; nil before Open and once terminal after Load
 	product exchange.OptionsProduct // leg's product while it may run
@@ -124,6 +145,13 @@ type Position struct {
 	selectedFor         string    // session the contract was last selected for; in memory only
 	lastSettlementCheck time.Time // in memory only
 	retryAt             time.Time // no Open, re-selection, restart or Abandon retry before this; in memory only
+
+	// gone is set while the portfolio no longer holds the sold contract,
+	// so settlement is asked every closeCheckInterval; partAlerted once a
+	// partial buy-back has been alerted. In memory only.
+	gone        bool
+	partAlerted bool
+	messenger   Messenger
 
 	// Approval gate (approval.go); approver nil never asks.
 	approver approval.Approver
@@ -202,6 +230,12 @@ func (v *Position) OutcomeAt() time.Time { return v.outcomeAt }
 // Assignment is set iff Outcome is "assigned".
 func (v *Position) Assignment() *gobs.AssignmentFact { return v.assignment }
 
+// CloseFact is set iff Outcome is "closed".
+func (v *Position) CloseFact() *gobs.CloseFact { return v.closeFact }
+
+// SetMessenger sets where operator alerts go; nil sends none.
+func (v *Position) SetMessenger(m Messenger) { v.messenger = m }
+
 // Contract is the current attempt's contract, nil before Open.
 func (v *Position) Contract() *gobs.OptionContract { return v.contract }
 
@@ -267,7 +301,14 @@ func (v *Position) Check(ctx context.Context, fctx context.Context, c *Constrain
 		filled = v.leg.FilledSize().IsPositive()
 	}
 
-	if filled && now.Sub(v.lastSettlementCheck) >= settlementInterval {
+	interval := settlementInterval
+	if filled && now.Before(v.contract.Expiry) {
+		v.checkHolding(ctx, now)
+		if v.gone {
+			interval = closeCheckInterval
+		}
+	}
+	if filled && now.Sub(v.lastSettlementCheck) >= interval {
 		settled, err := v.checkSettlement(ctx, now)
 		if err != nil {
 			// The outcome isn't recorded yet: check again on the next call,
@@ -349,7 +390,7 @@ func (v *Position) Abandon(ctx context.Context) error {
 	}
 	prev := v.proposal
 	v.proposal = nil
-	if err := v.finish(ctx, "unfilled", v.now(), nil); err != nil {
+	if err := v.finish(ctx, "unfilled", v.now(), nil, nil); err != nil {
 		v.proposal = prev
 		return err
 	}
@@ -622,9 +663,68 @@ func (v *Position) closeProduct() {
 	v.product = nil
 }
 
+// checkHolding compares the account's short holding of the sold contract
+// with what the position sold. When the contract has left the account, gone
+// is set, and the first time, the settlement check is made due at once. A
+// partial buy-back is out of scope: it is alerted once and the position
+// stays open. Errors are logged; the hourly check still runs.
+func (v *Position) checkHolding(ctx context.Context, now time.Time) {
+	if now.Sub(lastFill(v.leg)) < holdingGrace {
+		return
+	}
+	contractID := v.leg.ContractID()
+	held, err := v.optEx.GetOptionHolding(ctx, contractID)
+	if err != nil {
+		slog.Warn("could not read option holding (ignored)", "optpos", v, "contract", contractID, "err", err)
+		return
+	}
+	sold := v.leg.FilledSize()
+	switch {
+	case held.GreaterThanOrEqual(sold):
+		v.gone = false
+	case held.IsPositive():
+		v.gone = false
+		if !v.partAlerted {
+			v.partAlerted = true
+			slog.Warn("option contract was partly bought back; the position stays open", "optpos", v, "contract", contractID, "sold", sold, "held", held)
+			v.alert(ctx, now, "Option position %s: %s of %s contracts of %s were bought back; partial buy-backs aren't supported, so the position stays open until a person looks.", v.uid, sold.Sub(held), sold, contractID)
+		}
+	default:
+		if !v.gone {
+			slog.Info("option contract left the account; checking for a buy-back", "optpos", v, "contract", contractID)
+			v.gone = true
+			v.lastSettlementCheck = time.Time{}
+		}
+	}
+}
+
+func (v *Position) alert(ctx context.Context, at time.Time, format string, args ...any) {
+	if v.messenger != nil {
+		v.messenger.SendMessage(ctx, at, format, args...)
+	}
+}
+
+// lastFill is when leg's last filled order finished, zero if none has.
+func lastFill(leg *optlimiter.OptLimiter) time.Time {
+	var last time.Time
+	for _, order := range leg.Orders() {
+		if !order.FilledSize.IsPositive() {
+			continue
+		}
+		at := order.FinishTime.Time
+		if at.IsZero() {
+			at = order.CreateTime.Time
+		}
+		if at.After(last) {
+			last = at
+		}
+	}
+	return last
+}
+
 // checkSettlement asks the broker how the contract stands and records an
-// assignment or expiration. Errors fetching it are logged; the next check
-// is an hour later.
+// assignment, expiration or buy-back. Errors fetching it are logged and
+// checked again at the next interval.
 func (v *Position) checkSettlement(ctx context.Context, now time.Time) (bool, error) {
 	contractID := v.leg.ContractID()
 	s, err := v.optEx.GetOptionsSettlement(ctx, contractID)
@@ -632,7 +732,9 @@ func (v *Position) checkSettlement(ctx context.Context, now time.Time) (bool, er
 		slog.Warn("could not fetch option settlement (will retry)", "optpos", v, "contract", contractID, "err", err)
 		return false, nil
 	}
-	if s.Status != "assigned" && s.Status != "expired" {
+	switch s.Status {
+	case "assigned", "expired", "closed":
+	default:
 		return false, nil
 	}
 	// Nothing more can sell once settled; make sure no order is left live.
@@ -659,25 +761,38 @@ func (v *Position) checkSettlement(ctx context.Context, now time.Time) (bool, er
 		}
 		fact = &gobs.AssignmentFact{Key: key, Shares: shares, Price: v.contract.Strike, Fee: s.Fee}
 	}
-	if err := v.finish(ctx, s.Status, at, fact); err != nil {
+	var closed *gobs.CloseFact
+	if s.Status == "closed" {
+		contracts := s.Contracts
+		if !contracts.IsPositive() {
+			contracts = v.leg.FilledSize()
+		}
+		key := s.Key
+		if key == "" {
+			key = contractID + "@" + at.Format(time.DateOnly)
+		}
+		closed = &gobs.CloseFact{Key: key, Contracts: contracts, Cost: s.Cost, Fee: s.Fee}
+	}
+	if err := v.finish(ctx, s.Status, at, fact, closed); err != nil {
 		return false, err
 	}
-	slog.Info("option position settled", "optpos", v, "contract", contractID, "outcome", s.Status, "key", s.Key, "at", at)
+	v.gone = false
+	slog.Info("option position settled", "optpos", v, "contract", contractID, "outcome", s.Status, "key", s.Key, "at", at, "cost", s.Cost)
 	return true, nil
 }
 
 // finish sets the terminal outcome and saves it in one transaction.
-func (v *Position) finish(ctx context.Context, outcome string, at time.Time, fact *gobs.AssignmentFact) error {
-	v.outcome, v.outcomeAt, v.assignment = outcome, at, fact
+func (v *Position) finish(ctx context.Context, outcome string, at time.Time, fact *gobs.AssignmentFact, closed *gobs.CloseFact) error {
+	v.outcome, v.outcomeAt, v.assignment, v.closeFact = outcome, at, fact, closed
 	if err := kv.WithReadWriter(ctx, v.db, v.Save); err != nil {
-		v.outcome, v.outcomeAt, v.assignment = "", time.Time{}, nil
+		v.outcome, v.outcomeAt, v.assignment, v.closeFact = "", time.Time{}, nil, nil
 		return fmt.Errorf("could not save optpos %s outcome %q: %w", v.uid, outcome, err)
 	}
 	return nil
 }
 
 // Save writes Config (accountName, exchangeName, underlying) and Progress
-// (contract, legIDs, outcome, assignment) as gobs.OptPositionStateV1.
+// (contract, legIDs, outcome and its fact) as gobs.OptPositionStateV1.
 func (v *Position) Save(ctx context.Context, rw kv.ReadWriter) error {
 	gv := &gobs.OptPositionState{
 		V1: &gobs.OptPositionStateV1{
@@ -692,6 +807,7 @@ func (v *Position) Save(ctx context.Context, rw kv.ReadWriter) error {
 				Outcome:    v.outcome,
 				OutcomeAt:  v.outcomeAt,
 				Assignment: v.assignment,
+				Close:      v.closeFact,
 				Proposal:   v.proposal,
 				Rejected:   append([]string(nil), v.rejected...),
 				Asks:       v.asks,
@@ -731,6 +847,7 @@ func Load(ctx context.Context, uid string, r kv.Reader, selector ContractSelecto
 	v.outcome = progress.Outcome
 	v.outcomeAt = progress.OutcomeAt
 	v.assignment = progress.Assignment
+	v.closeFact = progress.Close
 	v.proposal = progress.Proposal
 	v.rejected = append([]string(nil), progress.Rejected...)
 	v.asks = progress.Asks

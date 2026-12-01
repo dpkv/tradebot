@@ -21,6 +21,11 @@ type Facts struct {
 	Outcome    string // "" while open or settling
 	OutcomeAt  time.Time
 	Assignment *gobs.AssignmentFact
+	Close      *gobs.CloseFact // set iff Outcome is "closed"
+
+	// ContractID is the contract the position sold or is selling; empty
+	// before its first attempt.
+	ContractID string
 
 	Premiums []*Premium
 }
@@ -35,10 +40,14 @@ type Premium struct {
 // Facts snapshots the position. Like the other methods, call it from the
 // goroutine that drives the position.
 func (v *Position) Facts() *Facts {
-	f := &Facts{Outcome: v.outcome, OutcomeAt: v.outcomeAt, Assignment: v.assignment}
+	f := &Facts{Outcome: v.outcome, OutcomeAt: v.outcomeAt, Assignment: v.assignment, Close: v.closeFact}
+	if v.contract != nil {
+		f.ContractID = v.contract.ContractID
+	}
 	// Only the last leg can have filled (gobs-story scenario 5a).
 	if v.leg != nil {
 		f.Premiums = premiums(v.leg)
+		f.ContractID = v.leg.ContractID()
 	}
 	return f
 }
@@ -55,7 +64,10 @@ func ReadFacts(ctx context.Context, uid string, r kv.Reader) (*Facts, error) {
 		return nil, fmt.Errorf("optpos state at %q is incomplete", key)
 	}
 	progress := gv.V1.Progress
-	f := &Facts{Outcome: progress.Outcome, OutcomeAt: progress.OutcomeAt, Assignment: progress.Assignment}
+	f := &Facts{Outcome: progress.Outcome, OutcomeAt: progress.OutcomeAt, Assignment: progress.Assignment, Close: progress.Close}
+	if progress.Contract != nil {
+		f.ContractID = progress.Contract.ContractID
+	}
 	for _, id := range progress.Legs {
 		leg, err := optlimiter.Load(ctx, id, r)
 		if err != nil {

@@ -52,10 +52,15 @@ type Summary struct {
 	// like Unsold*, it doesn't count toward profit yet.
 	OpenPremiumFees  decimal.Decimal
 	OpenPremiumValue decimal.Decimal
+
+	// Buyback* hold what buying written contracts back cost, in dollars,
+	// by fill time. Profit subtracts them; they aren't traded value.
+	BuybackFees  decimal.Decimal
+	BuybackValue decimal.Decimal
 }
 
 func (s *Summary) IsZero() bool {
-	return s.BoughtValue.IsZero() && s.SoldValue.IsZero() && s.PremiumValue.IsZero()
+	return s.BoughtValue.IsZero() && s.SoldValue.IsZero() && s.PremiumValue.IsZero() && s.BuybackValue.IsZero()
 }
 
 func (s *Summary) Add(v *Summary) {
@@ -97,6 +102,9 @@ func (s *Summary) Add(v *Summary) {
 
 	s.OpenPremiumFees = s.OpenPremiumFees.Add(v.OpenPremiumFees)
 	s.OpenPremiumValue = s.OpenPremiumValue.Add(v.OpenPremiumValue)
+
+	s.BuybackFees = s.BuybackFees.Add(v.BuybackFees)
+	s.BuybackValue = s.BuybackValue.Add(v.BuybackValue)
 }
 
 var d1 = decimal.NewFromInt(1)
@@ -112,14 +120,14 @@ func (s *Summary) FeePct() decimal.Decimal {
 }
 
 func (s *Summary) Fees() decimal.Decimal {
-	return s.SoldFees.Add(s.BoughtFees).Add(s.PremiumFees)
+	return s.SoldFees.Add(s.BoughtFees).Add(s.PremiumFees).Add(s.BuybackFees)
 }
 
 func (s *Summary) Profit() decimal.Decimal {
 	svol, sfee := s.SoldValue.Sub(s.OversoldValue), s.SoldFees.Sub(s.OversoldFees)
 	bvol, bfee := s.BoughtValue.Sub(s.UnsoldValue), s.BoughtFees.Sub(s.UnsoldFees)
 	pvol, pfee := s.PremiumValue.Sub(s.OpenPremiumValue), s.PremiumFees.Sub(s.OpenPremiumFees)
-	return svol.Sub(bvol).Add(pvol).Sub(sfee.Add(bfee).Add(pfee))
+	return svol.Sub(bvol).Add(pvol).Sub(s.BuybackValue).Sub(sfee.Add(bfee).Add(pfee).Add(s.BuybackFees))
 }
 
 func (s *Summary) Duration() time.Duration {

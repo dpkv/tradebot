@@ -40,6 +40,11 @@ type Summary struct {
 	PremiumValue     decimal.Decimal
 	OpenPremiumFees  decimal.Decimal
 	OpenPremiumValue decimal.Decimal
+
+	// Buyback* hold what buying written contracts back cost; profit
+	// subtracts them (greel/buyback-story.md).
+	BuybackFees  decimal.Decimal
+	BuybackValue decimal.Decimal
 }
 
 func (s *Summary) String() string {
@@ -53,7 +58,7 @@ func (s *Summary) FeePct() decimal.Decimal {
 	if divisor.IsZero() {
 		return decimal.Zero
 	}
-	totalFees := s.SoldFees.Add(s.BoughtFees).Add(s.PremiumFees)
+	totalFees := s.SoldFees.Add(s.BoughtFees).Add(s.PremiumFees).Add(s.BuybackFees)
 	d100 := decimal.NewFromInt(100)
 	return totalFees.Mul(d100).Div(divisor)
 }
@@ -75,7 +80,7 @@ func (s *Summary) Fees() decimal.Decimal {
 	sfees := s.SoldFees.Sub(s.OversoldFees)
 	bfees := s.BoughtFees.Sub(s.UnsoldFees)
 	pfees := s.PremiumFees.Sub(s.OpenPremiumFees)
-	return sfees.Add(bfees).Add(pfees)
+	return sfees.Add(bfees).Add(pfees).Add(s.BuybackFees)
 }
 
 func (s *Summary) Profit() decimal.Decimal {
@@ -84,7 +89,7 @@ func (s *Summary) Profit() decimal.Decimal {
 	sfees := s.SoldFees.Sub(s.OversoldFees)
 	bfees := s.BoughtFees.Sub(s.UnsoldFees)
 	pfees := s.PremiumFees.Sub(s.OpenPremiumFees)
-	profit := svalue.Sub(bvalue).Add(s.Premium()).Sub(bfees).Sub(sfees).Sub(pfees)
+	profit := svalue.Sub(bvalue).Add(s.Premium()).Sub(s.BuybackValue).Sub(bfees).Sub(sfees).Sub(pfees).Sub(s.BuybackFees)
 	return profit
 }
 
@@ -153,6 +158,8 @@ func Summarize(statuses []*Status) *Summary {
 		sum.PremiumValue = sum.PremiumValue.Add(s.PremiumValue)
 		sum.OpenPremiumFees = sum.OpenPremiumFees.Add(s.OpenPremiumFees)
 		sum.OpenPremiumValue = sum.OpenPremiumValue.Add(s.OpenPremiumValue)
+		sum.BuybackFees = sum.BuybackFees.Add(s.BuybackFees)
+		sum.BuybackValue = sum.BuybackValue.Add(s.BuybackValue)
 	}
 
 	if tr != nil {

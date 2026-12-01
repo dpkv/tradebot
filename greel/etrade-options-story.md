@@ -219,13 +219,24 @@ product fields equal the contract's:
 
 - a type containing "assign" (case-insensitive) → `assigned`;
 - a type containing "expir" → `expired`;
-- anything else (the opening sale, a buy-to-close) → ignored.
+- a type containing "bought" (a buy-to-close, assumed "Bought To Cover")
+  and "sold" (the opening sale, "Sold Short") are counted: when buys cover
+  every contract sold, the answer is `closed`, from the last buy
+  (buyback-story.md scenario 4).
 
 `Key` is the `transactionId`, `At` the transaction date, `Contracts` the
 absolute quantity, `Fee` the transaction's fee. If both kinds appear (a
 multi-contract position partly assigned and the rest expired), the answer
 is `assigned` with the assigned count, since that is what moves shares.
-Nothing found → `open`.
+`closed` comes after both, with the last buy's ID, date, contracts, fee and
+`Cost` (contracts × price × 100). Counting sales against buys keeps a
+contract that was bought back and written again `open` until its second
+buy-back. Nothing found → `open`.
+
+`GetOptionHolding(contractID)` reads the short contracts held from the
+portfolio snapshot, matching the position's `Product` option fields
+(`callPut`, `expiryYear/Month/Day`, `strikePrice`) and `positionType`
+`SHORT`. It only tells optpos when to ask for settlement.
 
 Three things to know:
 

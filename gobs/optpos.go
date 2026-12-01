@@ -33,11 +33,14 @@ type OptPositionProgress struct {
 	// Legs are optlimiter UIDs in order; only the last one may have filled.
 	Legs []string
 
-	Outcome   string // "" while open or settling; else "expired", "assigned" or "unfilled"
+	Outcome   string // "" while open or settling; else "expired", "assigned", "closed" or "unfilled"
 	OutcomeAt time.Time
 
 	// Assignment is set iff Outcome is "assigned".
 	Assignment *AssignmentFact
+
+	// Close is set iff Outcome is "closed": the contract was bought back.
+	Close *CloseFact
 
 	// Proposal is the selection waiting for an operator's approval; nil
 	// when none is (greel/approval-story.md).
@@ -74,4 +77,12 @@ type AssignmentFact struct {
 	Shares decimal.Decimal // positive for a put, negative for a call
 	Price  decimal.Decimal // strike
 	Fee    decimal.Decimal // broker's assignment fee; zero on old records
+}
+
+// CloseFact is what a buy-back cost.
+type CloseFact struct {
+	Key       string          // broker transaction ID of the buy
+	Contracts decimal.Decimal // contracts bought back
+	Cost      decimal.Decimal // dollars paid, fees excluded
+	Fee       decimal.Decimal
 }

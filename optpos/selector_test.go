@@ -128,6 +128,28 @@ func TestKnobSelector(t *testing.T) {
 		t.Errorf("select adjusted contract = %v, want os.ErrNotExist", err)
 	}
 
+	// A contract the epoch bought back comes after every other candidate,
+	// even a nearer expiry or better strike, but is still chosen when it is
+	// the only one.
+	boughtBack := func(id string) bool { return id == "P190-near" }
+	got, err = unbounded.Select(ctx, []*gobs.OptionContract{
+		contract("P190-near", "PUT", "190", near, "1.00", "1.10", "500"),
+		contract("P180-near", "PUT", "180", near, "1.00", "1.10", "500"),
+		contract("P195-far", "PUT", "195", far, "1.50", "1.60", "500"),
+	}, &Constraint{Underlying: "AAPL", OptionType: "PUT", MaxStrike: d("200"), Last: boughtBack})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Contract.ContractID != "P180-near" {
+		t.Errorf("put with P190-near bought back = %s, want P180-near", got.Contract.ContractID)
+	}
+	got, err = unbounded.Select(ctx, []*gobs.OptionContract{
+		contract("P190-near", "PUT", "190", near, "1.00", "1.10", "500"),
+	}, &Constraint{Underlying: "AAPL", OptionType: "PUT", MaxStrike: d("200"), Last: boughtBack})
+	if err != nil || got.Contract.ContractID != "P190-near" {
+		t.Errorf("put with only P190-near = %v, %v; want P190-near", got, err)
+	}
+
 	if _, err := NewSelector("nonesuch", knobs); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("NewSelector(nonesuch) = %v", err)
 	}
