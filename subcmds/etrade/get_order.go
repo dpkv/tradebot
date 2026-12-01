@@ -23,12 +23,14 @@ type GetOrder struct {
 	secretsPath string
 	orderID     int64
 	accountID   string
+	accountName string
 }
 
 func (c *GetOrder) Command() (string, *flag.FlagSet, cli.CmdFunc) {
 	fset := flag.NewFlagSet("get-order", flag.ContinueOnError)
 	fset.StringVar(&c.secretsPath, "secrets-file", filepath.Join(defaults.DataDir(), "secrets.json"), "path to secrets.json file")
-	fset.StringVar(&c.accountID, "account-id", "", "E*TRADE account ID (picked automatically if there is only one account)")
+	fset.StringVar(&c.accountID, "account-id", "", accountIDUsage)
+	fset.StringVar(&c.accountName, "account-name", "", accountNameUsage)
 	fset.Int64Var(&c.orderID, "order-id", 0, "E*TRADE order ID")
 	return "get-order", fset, cli.CmdFunc(c.run)
 }
@@ -64,14 +66,8 @@ func (c *GetOrder) run(ctx context.Context, args []string) error {
 	if secrets.ETrade == nil {
 		return fmt.Errorf("secrets file has no etrade credentials")
 	}
-	if len(secrets.ETrade.Accounts) == 0 {
-		return fmt.Errorf("etrade has no trading accounts")
-	}
-	if c.accountID == "" {
-		if len(secrets.ETrade.Accounts) != 1 {
-			return fmt.Errorf("etrade account id must be specified; it has multiple accounts")
-		}
-		c.accountID = secrets.ETrade.Accounts[0].AccountID
+	if c.accountID, err = findAccountID(secrets.ETrade.Accounts, c.accountID, c.accountName); err != nil {
+		return err
 	}
 
 	opts := etrade.CommandOptions()

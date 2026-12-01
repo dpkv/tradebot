@@ -24,6 +24,7 @@ import (
 type PlaceOrder struct {
 	secretsPath   string
 	accountID     string
+	accountName   string
 	symbol        string
 	contract      string
 	side          string
@@ -54,7 +55,8 @@ func (c *PlaceOrder) Command() (string, *flag.FlagSet, cli.CmdFunc) {
 	fset.StringVar(&c.orderTerm, "order-term", "", "order term: GOOD_UNTIL_CANCEL (default) or GOOD_FOR_DAY; equities only, options are always GOOD_FOR_DAY")
 	fset.StringVar(&c.marketSession, "market-session", "", "market session: REGULAR (default) or EXTENDED; equities only, options are always REGULAR")
 	fset.StringVar(&c.clientOrderID, "client-order-id", "", "client order ID (numeric string); omitted if not set")
-	fset.StringVar(&c.accountID, "account-id", "", "E*TRADE account ID (picked automatically if there is only one account)")
+	fset.StringVar(&c.accountID, "account-id", "", accountIDUsage)
+	fset.StringVar(&c.accountName, "account-name", "", accountNameUsage)
 	fset.BoolVar(&c.preview, "preview", false, "only preview the order with E*TRADE and print its estimate; nothing is placed")
 	return "place-order", fset, cli.CmdFunc(c.run)
 }
@@ -90,14 +92,8 @@ func (c *PlaceOrder) run(ctx context.Context, args []string) error {
 	if secrets.ETrade == nil {
 		return fmt.Errorf("secrets file has no etrade credentials")
 	}
-	if len(secrets.ETrade.Accounts) == 0 {
-		return fmt.Errorf("etrade has no trading accounts")
-	}
-	if c.accountID == "" {
-		if len(secrets.ETrade.Accounts) != 1 {
-			return fmt.Errorf("etrade account id must be specified; it has multiple accounts")
-		}
-		c.accountID = secrets.ETrade.Accounts[0].AccountID
+	if c.accountID, err = findAccountID(secrets.ETrade.Accounts, c.accountID, c.accountName); err != nil {
+		return err
 	}
 
 	opts := etrade.CommandOptions()
