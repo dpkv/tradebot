@@ -304,6 +304,16 @@ type Transaction struct {
 	Fee      decimal.Decimal
 }
 
+// fullYear expands a two-digit expiry year to four digits. Transactions give
+// an option's expiryYear as two digits (26 for 2026), while quotes, orders
+// and portfolio positions give four.
+func fullYear(y int) int {
+	if y > 0 && y < 100 {
+		return 2000 + y
+	}
+	return y
+}
+
 // NewTransactionFromAPI converts an E*TRADE transaction into a flat one.
 func NewTransactionFromAPI(a *APITransaction) *Transaction {
 	p := &a.Brokerage.Product
@@ -316,7 +326,7 @@ func NewTransactionFromAPI(a *APITransaction) *Transaction {
 		SecurityType: strings.ToUpper(p.SecurityType),
 		Symbol:       strings.ToUpper(p.Symbol),
 		CallPut:      strings.ToUpper(p.CallPut),
-		Year:         int(p.ExpiryYear),
+		Year:         fullYear(int(p.ExpiryYear)),
 		Month:        int(p.ExpiryMonth),
 		Day:          int(p.ExpiryDay),
 		Strike:       p.StrikePrice,

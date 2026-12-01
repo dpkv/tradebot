@@ -108,7 +108,7 @@ const transactionsJSON = `{"TransactionListResponse": {
     "postDate": "", "amount": 0, "description": "OPTION ASSIGNMENT PUT AAPL 12/18/26 200",
     "transactionType": "Option Assignment",
     "brokerage": {"product": {"symbol": "AAPL", "securityType": "OPTN", "callPut": "PUT",
-      "expiryYear": "2026", "expiryMonth": 12, "expiryDay": 18, "strikePrice": 200},
+      "expiryYear": "26", "expiryMonth": 12, "expiryDay": 18, "strikePrice": 200},
       "quantity": 1, "price": 0, "fee": 0.15}
   }, {
     "transactionId": 26112100002, "accountId": "12345678", "transactionDate": 1766120400000,

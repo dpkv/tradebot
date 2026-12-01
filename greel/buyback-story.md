@@ -346,6 +346,26 @@ real response; the walkthrough after the list collects all three from a
 single buy-back. Fixtures in `etrade/option_account_test.go` are updated
 from what it captures.
 
+**Answered by the first real buy-back** (2026-12-01, SOXL 12/11/26 40P,
+bought back at 09:17 PT):
+
+1. The holding left the portfolio snapshot within two minutes (detected
+   09:18:43), and the transaction was dated 09:19:33 and listed minutes
+   later. Waiting on transactions is enough; no order-list fallback.
+2. The buy-back posted as plain `"Bought"`, quantity `1`, its fee in
+   `brokerage.fee`; the sale as `"Sold Short"`, quantity `-1`. Matching
+   "bought" covers it.
+3. The portfolio fields matched as assumed: the holding check saw the
+   short position all night and saw it go after the fill.
+
+It also showed what none of the TODOs asked: **a transaction's
+`expiryYear` is two digits** (`26`), while quotes, orders and the
+portfolio give `2026`. No transaction ever matched a contract, so
+assignment and expiry would have gone unseen too.
+`NewTransactionFromAPI` now expands it to four digits.
+
+The original assumptions, for the record:
+
 1. **How soon the buy-back's transaction posts.**
    *Assumed:* within minutes, so waiting on transactions (scenario 4) is
    enough.

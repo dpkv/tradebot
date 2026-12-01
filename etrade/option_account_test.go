@@ -157,11 +157,13 @@ func settlementHandler(txs func() []any) http.Handler {
 	return mux
 }
 
+// settlementTx is an option transaction as E*TRADE sends it: the expiry
+// year is two digits, unlike in quotes, orders and the portfolio.
 func settlementTx(id int64, typ string, strike, qty int, dayMilli int64) map[string]any {
 	return map[string]any{"transactionId": id, "transactionDate": dayMilli, "transactionType": typ,
 		"brokerage": map[string]any{"quantity": qty, "price": 1.25, "fee": 0.5, "product": map[string]any{
 			"symbol": "AAPL", "securityType": "OPTN", "callPut": "PUT",
-			"expiryYear": 2026, "expiryMonth": 12, "expiryDay": 18, "strikePrice": strike}}}
+			"expiryYear": 26, "expiryMonth": 12, "expiryDay": 18, "strikePrice": strike}}}
 }
 
 func TestGetOptionsSettlement(t *testing.T) {
@@ -182,6 +184,8 @@ func TestGetOptionsSettlement(t *testing.T) {
 		{"other contract", []any{settlementTx(6, "Option Assignment", 205, 2, day)}, "open", "", 0, 0, ""},
 		{"unknown type", []any{settlementTx(7, "Journal", 200, 2, day)}, "open", "", 0, 1, ""},
 		{"closed", []any{settlementTx(8, "Sold Short", 200, -1, day), settlementTx(9, "Bought To Cover", 200, 1, day+1)}, "closed", "9", 1, 0, "125"},
+		// The type a real buy-back posted as.
+		{"bought", []any{settlementTx(21, "Sold Short", 200, -1, day), settlementTx(22, "Bought", 200, 1, day+1)}, "closed", "22", 1, 0, "125"},
 		// A contract bought back and written again is open until the second
 		// buy-back, which is the one reported.
 		{"written again", []any{settlementTx(10, "Sold Short", 200, -1, day), settlementTx(11, "Bought To Cover", 200, 1, day), settlementTx(12, "Sold Short", 200, -1, day+1)}, "open", "", 0, 0, ""},
