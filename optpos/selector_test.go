@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,5 +156,92 @@ func TestKnobSelector(t *testing.T) {
 	}
 	if err := RegisterSelector(DefaultSelector, func(*gobs.WheelKnobs) (ContractSelector, error) { return nil, nil }); !errors.Is(err, os.ErrExist) {
 		t.Errorf("re-registering the default = %v", err)
+	}
+}
+
+// Explain reports each filtered contract against the first check it fails,
+// and the rest in the order Select prefers them.
+func TestKnobSelectorExplain(t *testing.T) {
+	now := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	near := now.Add(30 * 24 * time.Hour)
+	contract := func(id, typ, strike string, expiry time.Time, bid, ask, oi string) *gobs.OptionContract {
+		return &gobs.OptionContract{
+			ContractID: id, Underlying: "AAPL", OptionType: typ, Strike: d(strike),
+			Expiry: expiry, ContractSize: d("100"), Bid: d(bid), Ask: d(ask), OpenInterest: d(oi),
+		}
+	}
+	odd := contract("P180-odd", "PUT", "180", near, "1.00", "1.10", "500")
+	odd.ContractSize = d("150")
+	chain := []*gobs.OptionContract{
+		nil,
+		contract("C220", "CALL", "220", near, "1.00", "1.10", "500"),
+		contract("P200", "PUT", "200", near, "2.00", "2.20", "500"),
+		odd,
+		contract("P190-old", "PUT", "190", now.Add(-time.Hour), "1.00", "1.10", "500"),
+		contract("P190-soon", "PUT", "190", now.Add(5*24*time.Hour), "1.00", "1.10", "500"),
+		contract("P190-far", "PUT", "190", now.Add(60*24*time.Hour), "1.50", "1.60", "500"),
+		contract("P185-thin", "PUT", "185", near, "1.00", "1.10", "5"),
+		contract("P185-nobid", "PUT", "185", near, "0", "0.10", "500"),
+		contract("P195-wide", "PUT", "195", near, "1.00", "2.00", "500"),
+		contract("P150-cheap", "PUT", "150", near, "0.10", "0.11", "500"),
+		contract("P170-held", "PUT", "170", near, "1.00", "1.10", "500"),
+		contract("P190", "PUT", "190", near, "1.00", "1.10", "500"),
+		contract("P192-back", "PUT", "192", near, "1.00", "1.10", "500"),
+		contract("P175", "PUT", "175", near, "1.00", "1.10", "500"),
+	}
+	knobs := &gobs.WheelKnobs{MinDTE: 20, MaxDTE: 45, MinOpenInterest: d("100"), MaxSpreadPct: d("20"), MinPremiumYield: d("0.04")}
+	sel := NewKnobSelector(knobs)
+	sel.now = func() time.Time { return now }
+	c := &Constraint{
+		Underlying: "AAPL", OptionType: "PUT", MaxStrike: d("195"), ContractSize: d("100"),
+		Exclude: func(id string) bool { return id == "P170-held" },
+		Last:    func(id string) bool { return id == "P192-back" },
+	}
+	x, err := sel.Explain(context.Background(), chain, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []struct{ id, reason string }{
+		{"", RejectNoID},
+		{"C220", RejectOptionType},
+		{"P200", RejectMaxStrike},
+		{"P180-odd", RejectContractSize},
+		{"P190-old", RejectExpired},
+		{"P190-soon", RejectMinDTE},
+		{"P190-far", RejectMaxDTE},
+		{"P185-thin", RejectOpenInterest},
+		{"P185-nobid", RejectQuote},
+		{"P195-wide", RejectSpread},
+		{"P150-cheap", RejectPremium},
+		{"P170-held", RejectExcluded},
+	}
+	if len(x.Rejected) != len(want) {
+		t.Fatalf("rejected %d contracts, want %d", len(x.Rejected), len(want))
+	}
+	for i, w := range want {
+		r := x.Rejected[i]
+		id := ""
+		if r.Contract != nil {
+			id = r.Contract.ContractID
+		}
+		if id != w.id || r.Reason != w.reason {
+			t.Errorf("rejected[%d] = %s %q (%s), want %s %q", i, id, r.Reason, r.Detail, w.id, w.reason)
+		}
+	}
+	if d := x.Rejected[2].Detail; d != "200 > 195" {
+		t.Errorf("max strike detail = %q", d)
+	}
+
+	var got []string
+	for _, s := range x.Candidates {
+		got = append(got, s.Contract.ContractID)
+	}
+	if strings.Join(got, " ") != "P190 P175 P192-back" {
+		t.Errorf("candidates = %v, want P190 P175 P192-back", got)
+	}
+	s, err := sel.Select(context.Background(), chain, c)
+	if err != nil || s.Contract.ContractID != "P190" {
+		t.Errorf("Select = %v, %v; want P190", s, err)
 	}
 }

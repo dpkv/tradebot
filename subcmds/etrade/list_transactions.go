@@ -57,7 +57,7 @@ func (c *ListTransactions) run(ctx context.Context, args []string) error {
 		c.accountID = secrets.ETrade.Accounts[0].AccountID
 	}
 
-	client, err := newCommandClient(ctx, c.secretsPath)
+	client, err := NewCommandClient(ctx, c.secretsPath)
 	if err != nil {
 		return err
 	}

@@ -85,21 +85,82 @@ var minTick = decimal.RequireFromString("0.01")
 // MinPremiumYield (an annual fraction of the strike) over the contract's
 // days to expiry, rounded up to the cent and at least one cent.
 func (v *KnobSelector) Select(ctx context.Context, chain []*gobs.OptionContract, c *Constraint) (*Selection, error) {
+	x, err := v.Explain(ctx, chain, c)
+	if err != nil {
+		return nil, err
+	}
+	if len(x.Candidates) == 0 {
+		return nil, fmt.Errorf("no %s contract for %s matches the constraint and knobs: %w", c.OptionType, c.Underlying, os.ErrNotExist)
+	}
+	return x.Candidates[0], nil
+}
+
+// Rejection is a contract the selector filtered out, and why.
+type Rejection struct {
+	Contract *gobs.OptionContract // nil for a nil chain entry
+
+	// Reason is the check that failed, one of the Reject* names; Detail
+	// has the values it compared.
+	Reason string
+	Detail string
+}
+
+// The checks a contract can fail, in the order the selector applies them.
+// A contract is reported against the first one it fails.
+const (
+	RejectNoID         = "no contract ID"
+	RejectUnderlying   = "other underlying"
+	RejectOptionType   = "other option type"
+	RejectMaxStrike    = "strike above max"
+	RejectMinStrike    = "strike below min"
+	RejectContractSize = "other contract size"
+	RejectExpired      = "expired"
+	RejectMinDTE       = "too few days to expiry"
+	RejectMaxDTE       = "too many days to expiry"
+	RejectOpenInterest = "open interest too low"
+	RejectQuote        = "no usable quote"
+	RejectSpread       = "spread too wide"
+	RejectPremium      = "premium below floor"
+	RejectExcluded     = "held by a sibling"
+)
+
+// RejectReasons lists the Reject* names in the order they are checked.
+var RejectReasons = []string{
+	RejectNoID, RejectUnderlying, RejectOptionType, RejectMaxStrike, RejectMinStrike,
+	RejectContractSize, RejectExpired, RejectMinDTE, RejectMaxDTE, RejectOpenInterest,
+	RejectQuote, RejectSpread, RejectPremium, RejectExcluded,
+}
+
+// Explanation is how the selector judged a chain.
+type Explanation struct {
+	Now time.Time
+
+	// Rejected are the contracts filtered out, in chain order.
+	Rejected []*Rejection
+
+	// Candidates are the contracts that qualified, in preference order:
+	// Select picks the first.
+	Candidates []*Selection
+}
+
+// Explain judges every contract in chain the way Select does, and reports
+// the ones it filters out with the reason as well as the ones that remain,
+// best first.
+func (v *KnobSelector) Explain(ctx context.Context, chain []*gobs.OptionContract, c *Constraint) (*Explanation, error) {
 	if c == nil {
 		return nil, fmt.Errorf("constraint is nil: %w", os.ErrInvalid)
 	}
-	now := v.now()
-	var candidates []*Selection
+	x := &Explanation{Now: v.now()}
 	for _, contract := range chain {
-		if sel := v.candidate(now, contract, c); sel != nil {
-			candidates = append(candidates, sel)
+		sel, reason, detail := v.candidate(x.Now, contract, c)
+		if sel == nil {
+			x.Rejected = append(x.Rejected, &Rejection{Contract: contract, Reason: reason, Detail: detail})
+			continue
 		}
+		x.Candidates = append(x.Candidates, sel)
 	}
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("no %s contract for %s matches the constraint and knobs: %w", c.OptionType, c.Underlying, os.ErrNotExist)
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		a, b := candidates[i].Contract, candidates[j].Contract
+	sort.SliceStable(x.Candidates, func(i, j int) bool {
+		a, b := x.Candidates[i].Contract, x.Candidates[j].Contract
 		// Contracts the epoch bought back come after every other one.
 		if c.Last != nil {
 			if la, lb := c.Last(a.ContractID), c.Last(b.ContractID); la != lb {
@@ -114,56 +175,70 @@ func (v *KnobSelector) Select(ctx context.Context, chain []*gobs.OptionContract,
 		}
 		return a.Strike.LessThan(b.Strike)
 	})
-	return candidates[0], nil
+	return x, nil
 }
 
-func (v *KnobSelector) candidate(now time.Time, contract *gobs.OptionContract, c *Constraint) *Selection {
+// DTE is the whole days from now to the contract's expiry, as the selector
+// counts them.
+func DTE(now time.Time, contract *gobs.OptionContract) int {
+	return int(contract.Expiry.Sub(now).Hours() / 24)
+}
+
+// candidate returns the contract's selection, or nil with the first check
+// it fails and the values compared.
+func (v *KnobSelector) candidate(now time.Time, contract *gobs.OptionContract, c *Constraint) (*Selection, string, string) {
 	if contract == nil || contract.ContractID == "" {
-		return nil
+		return nil, RejectNoID, ""
 	}
 	if c.Underlying != "" && contract.Underlying != c.Underlying {
-		return nil
+		return nil, RejectUnderlying, fmt.Sprintf("%s, want %s", contract.Underlying, c.Underlying)
 	}
 	if c.OptionType != "" && contract.OptionType != c.OptionType {
-		return nil
+		return nil, RejectOptionType, fmt.Sprintf("%s, want %s", contract.OptionType, c.OptionType)
 	}
 	if c.MaxStrike.IsPositive() && contract.Strike.GreaterThan(c.MaxStrike) {
-		return nil
+		return nil, RejectMaxStrike, fmt.Sprintf("%s > %s", contract.Strike, c.MaxStrike)
 	}
 	if c.MinStrike.IsPositive() && contract.Strike.LessThan(c.MinStrike) {
-		return nil
+		return nil, RejectMinStrike, fmt.Sprintf("%s < %s", contract.Strike, c.MinStrike)
 	}
 	if c.ContractSize.IsPositive() && !contract.ContractSize.Equal(c.ContractSize) {
-		return nil
+		return nil, RejectContractSize, fmt.Sprintf("%s, want %s", contract.ContractSize, c.ContractSize)
 	}
 
-	dte := int(contract.Expiry.Sub(now).Hours() / 24)
-	if dte < v.knobs.MinDTE || (v.knobs.MaxDTE > 0 && dte > v.knobs.MaxDTE) || !contract.Expiry.After(now) {
-		return nil
+	dte := DTE(now, contract)
+	if !contract.Expiry.After(now) {
+		return nil, RejectExpired, fmt.Sprintf("expired %s", contract.Expiry.Format(time.DateOnly))
+	}
+	if dte < v.knobs.MinDTE {
+		return nil, RejectMinDTE, fmt.Sprintf("%d < %d", dte, v.knobs.MinDTE)
+	}
+	if v.knobs.MaxDTE > 0 && dte > v.knobs.MaxDTE {
+		return nil, RejectMaxDTE, fmt.Sprintf("%d > %d", dte, v.knobs.MaxDTE)
 	}
 	if contract.OpenInterest.LessThan(v.knobs.MinOpenInterest) {
-		return nil
+		return nil, RejectOpenInterest, fmt.Sprintf("%s < %s", contract.OpenInterest, v.knobs.MinOpenInterest)
 	}
 	if !contract.Bid.IsPositive() || contract.Ask.LessThan(contract.Bid) {
-		return nil
+		return nil, RejectQuote, fmt.Sprintf("bid %s ask %s", contract.Bid, contract.Ask)
 	}
 	mid := contract.Bid.Add(contract.Ask).Div(decimal.NewFromInt(2))
 	if v.knobs.MaxSpreadPct.IsPositive() {
 		spreadPct := contract.Ask.Sub(contract.Bid).Mul(decimal.NewFromInt(100)).Div(mid)
 		if spreadPct.GreaterThan(v.knobs.MaxSpreadPct) {
-			return nil
+			return nil, RejectSpread, fmt.Sprintf("%s%% > %s%%", spreadPct.StringFixed(1), v.knobs.MaxSpreadPct)
 		}
 	}
 	minPremium := decimal.Max(annualFloor(v.knobs.MinPremiumYield, contract.Strike, dte), minTick)
 	if mid.LessThan(minPremium) {
-		return nil
+		return nil, RejectPremium, fmt.Sprintf("mid %s < %s", mid.StringFixed(3), minPremium)
 	}
 	// Exclude claims every contract it doesn't exclude, so it is asked last,
 	// only about a contract this selector would pick.
 	if c.Exclude != nil && c.Exclude(contract.ContractID) {
-		return nil
+		return nil, RejectExcluded, ""
 	}
-	return &Selection{Contract: contract, MinPremium: minPremium}
+	return &Selection{Contract: contract, MinPremium: minPremium}, "", ""
 }
 
 // daysPerYear annualizes premium yields over calendar days to expiry.

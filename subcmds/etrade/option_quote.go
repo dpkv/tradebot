@@ -47,7 +47,7 @@ func (c *OptionQuote) run(ctx context.Context, args []string) error {
 		symbols = append(symbols, sym)
 	}
 
-	client, err := newCommandClient(ctx, c.secretsPath)
+	client, err := NewCommandClient(ctx, c.secretsPath)
 	if err != nil {
 		return err
 	}

@@ -52,18 +52,24 @@ func optionContractFromQuote(q *internal.OptionQuote) (*gobs.OptionContract, err
 // across all expiries and strikes, from the client's shared chain cache, so
 // the snapshot can be up to Options.ChainCacheTTL old.
 func (ea *ExchangeAccount) GetOptionsChain(ctx context.Context, underlying string) ([]*gobs.OptionContract, error) {
-	quotes, err := ea.exchange.client.GetCachedOptionChain(ctx, underlying)
+	return ea.exchange.client.GetOptionsChain(ctx, underlying)
+}
+
+// GetOptionsChain returns the cached chain as contracts, the way the
+// options account gives it to a position's selector.
+func (c *Client) GetOptionsChain(ctx context.Context, underlying string) ([]*gobs.OptionContract, error) {
+	quotes, err := c.GetCachedOptionChain(ctx, underlying)
 	if err != nil {
 		return nil, err
 	}
 	chain := make([]*gobs.OptionContract, 0, len(quotes))
 	for _, q := range quotes {
-		c, err := optionContractFromQuote(q)
+		contract, err := optionContractFromQuote(q)
 		if err != nil {
 			slog.Warn("etrade: skipping option chain entry with an invalid contract", "underlying", underlying, "err", err)
 			continue
 		}
-		chain = append(chain, c)
+		chain = append(chain, contract)
 	}
 	return chain, nil
 }

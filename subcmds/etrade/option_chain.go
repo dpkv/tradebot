@@ -40,7 +40,7 @@ func (c *OptionChain) run(ctx context.Context, args []string) error {
 		return fmt.Errorf("exactly one underlying symbol argument is required")
 	}
 
-	client, err := newCommandClient(ctx, c.secretsPath)
+	client, err := NewCommandClient(ctx, c.secretsPath)
 	if err != nil {
 		return err
 	}
@@ -56,9 +56,9 @@ func (c *OptionChain) run(ctx context.Context, args []string) error {
 	return nil
 }
 
-// newCommandClient creates a command-line mode E*TRADE client from the
+// NewCommandClient creates a command-line mode E*TRADE client from the
 // secrets file.
-func newCommandClient(ctx context.Context, secretsPath string) (*etrade.Client, error) {
+func NewCommandClient(ctx context.Context, secretsPath string) (*etrade.Client, error) {
 	if secretsPath == "" {
 		return nil, fmt.Errorf("--secrets-file flag is required")
 	}

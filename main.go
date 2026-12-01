@@ -130,6 +130,7 @@ func main() {
 		new(greel.GreelerGet),
 		new(greel.GreelerPrint),
 		new(greel.GreelerQuery),
+		new(greel.GreelerSelector),
 		new(greel.GreelerSummary),
 	}
 
