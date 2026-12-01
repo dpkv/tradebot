@@ -94,7 +94,7 @@ func TestBuyBackWritesNextPosition(t *testing.T) {
 	if typ, _ := v.Commitment(); typ != "PUT" {
 		t.Errorf("Commitment = %q, want PUT", typ)
 	}
-	if a := m.lastAlert(); !strings.Contains(a, "bought back") || !strings.Contains(a, "$40.00") || !strings.Contains(a, "writing the next PUT") {
+	if a := m.lastAlert(); !strings.Contains(a, "was bought back manually") || !strings.Contains(a, "$40.00") || !strings.Contains(a, "writing the next PUT") {
 		t.Errorf("alert = %q", a)
 	}
 
@@ -153,7 +153,7 @@ func TestBuyBackWithFreezeWheelGoesToGrid(t *testing.T) {
 	if v.Mode() != "grid" || len(v.epochs) != 3 || len(v.epochs[1].PositionIDs) != 1 {
 		t.Fatalf("mode %s with %d epochs; want grid and no next position", v.Mode(), len(v.epochs))
 	}
-	if a := m.lastAlert(); !strings.Contains(a, "bought back") || !strings.Contains(a, "back to grid") {
+	if a := m.lastAlert(); !strings.Contains(a, "was bought back manually") || !strings.Contains(a, "back to grid") {
 		t.Errorf("alert = %q", a)
 	}
 }

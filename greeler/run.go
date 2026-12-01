@@ -662,7 +662,9 @@ func (r *runner) stepWheel(ctx context.Context, now time.Time, holdings []decima
 	}
 	if bb := closeFact(pos); bb != nil {
 		slog.Info("option position was bought back; back to grid mode as wheel writing is off", "greeler", v, "position", pos.UID(), "cost", bb.Cost)
-		r.notify(ctx, now, "Greeler %s bought back %s for $%s; back to grid mode, since freeze=wheel or retire is set (%s).", v.uid, contractName(pos), bb.Cost.StringFixed(2), v.cfg.AccountName)
+		// TODO(v2): every buy-back is manual in v1. Once tradebot closes or
+		// rolls on its own, say which (greel/buyback-story.md scenario 9).
+		r.notify(ctx, now, "Greeler %s: %s was bought back manually for $%s; back to grid mode, since freeze=wheel or retire is set (%s).", v.uid, contractName(pos), bb.Cost.StringFixed(2), v.cfg.AccountName)
 	} else if fact := pos.Assignment(); fact != nil {
 		slog.Info("option position was assigned; back to grid mode", "greeler", v, "position", pos.UID(), "shares", fact.Shares, "strike", fact.Price)
 		r.notify(ctx, now, "Greeler %s was assigned %s shares of %s at %s (%s).", v.uid, fact.Shares, v.cfg.ProductID, fact.Price.StringFixed(2), v.cfg.AccountName)
@@ -712,7 +714,9 @@ func (r *runner) nextPosition(ctx context.Context, now time.Time, e *epoch, prev
 		cost = bb.Cost
 	}
 	slog.Info("option position was bought back; writing the next one", "greeler", v, "closed", prev.UID(), "position", uid, "cost", cost, "option-type", optionType)
-	r.notify(ctx, now, "Greeler %s bought back %s for $%s; writing the next %s on %s (%s).", v.uid, contractName(prev), cost.StringFixed(2), optionType, v.cfg.ProductID, v.cfg.AccountName)
+	// TODO(v2): every buy-back is manual in v1. Once tradebot closes or
+	// rolls on its own, say which (greel/buyback-story.md scenario 9).
+	r.notify(ctx, now, "Greeler %s: %s was bought back manually for $%s; writing the next %s on %s (%s).", v.uid, contractName(prev), cost.StringFixed(2), optionType, v.cfg.ProductID, v.cfg.AccountName)
 
 	// Check opens it later if this fails.
 	err := pos.Open(ctx, r.fctx, r.constraint(optionType))

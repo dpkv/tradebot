@@ -251,8 +251,9 @@ is no longer open:
 
 Through the messenger, once per process each:
 
-- a close recorded: "Greeler X bought back SOXL 2026-12-11 40 PUT for
-  $Y; writing the next PUT.";
+- a close recorded: "Greeler X: SOXL 2026-12-11 40 PUT was bought back
+  manually for $Y; writing the next PUT on SOXL (etrade/primary)." In v1
+  every buy-back is manual, so the message says so (TODO in scenario 9);
 - a partial buy-back (scenario 4), which stays open until a person looks.
   optpos sends it, through the messenger the greeler hands each position
   (`SetMessenger`, like `SetApprover`).
@@ -275,6 +276,11 @@ Open for the roll story, not this one:
   the epoch;
 - tradebot's own buy-to-close (profit-take, loss-close) would be closing
   legs on the position being closed.
+- **TODO: the close alerts say "bought back manually"** (scenario 8),
+  true in v1 only. Once tradebot closes and rolls on its own, the message
+  should say which: manual, a profit-take, a loss-close or a roll, e.g.
+  from the closing record's `Intent` or whether the buy has a tradebot
+  client ID.
 
 ### 10. Out of scope
 
