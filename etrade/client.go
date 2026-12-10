@@ -637,12 +637,40 @@ func sleep(ctx context.Context, d time.Duration) error {
 	return nil
 }
 
+// errHTMLNotFound is a 404 that came as a web server's HTML error page
+// rather than an E*TRADE API error. Since Dec 2026 E*TRADE intermittently
+// answers any API path this way, and the same call succeeds moments later,
+// so it means "try again", never "does not exist": treating it as
+// os.ErrNotExist could make a live order look gone.
+var errHTMLNotFound = errors.New("server returned an HTML 404 page (transient)")
+
+// htmlNotFoundRetries is how many times a GET is retried after an HTML 404,
+// htmlNotFoundDelay apart and doubling; a variable for tests.
+var (
+	htmlNotFoundRetries = 3
+	htmlNotFoundDelay   = time.Second
+)
+
+// isHTMLPage reports whether an error response is an HTML page, which
+// E*TRADE's API never sends: its own errors are XML or JSON.
+func isHTMLPage(resp *http.Response, body []byte) bool {
+	if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		return true
+	}
+	b := strings.ToLower(strings.TrimSpace(string(body)))
+	return strings.HasPrefix(b, "<!doctype html") || strings.HasPrefix(b, "<html")
+}
+
 // handleHTTPError maps E*TRADE HTTP status codes to errors. Returns true if
 // the caller should retry (rate-limited), false otherwise.
 func (c *Client) handleHTTPError(ctx context.Context, resp *http.Response, apiPath string) (retry bool, err error) {
 	switch resp.StatusCode {
 	case internal.StatusNotFound:
 		body, _ := io.ReadAll(resp.Body)
+		if isHTMLPage(resp, body) {
+			slog.Warn("etrade: server returned an HTML 404 page; treating it as a transient failure", "path", apiPath)
+			return false, fmt.Errorf("etrade: %s: %w", apiPath, errHTMLNotFound)
+		}
 		slog.Error("etrade: resource not found", "path", apiPath, "body", string(body))
 		return false, os.ErrNotExist
 	case internal.StatusUnauthorized:
@@ -683,6 +711,9 @@ func (c *Client) handleHTTPError(ctx context.Context, resp *http.Response, apiPa
 // doGetJSON performs a signed GET and unmarshals the 200 response into resp.
 // Returns nil (with resp unchanged) on 204 No Content.
 func doGetJSON[PT *T, T any](ctx context.Context, c *Client, apiPath string, queryParams url.Values, resp PT) error {
+	// A GET is safe to repeat, so an HTML 404 is retried a few times. POSTs
+	// and PUTs aren't: they return it as an error for the caller to handle.
+	htmlRetries, delay := 0, htmlNotFoundDelay
 	for {
 		httpResp, err := c.do(ctx, http.MethodGet, apiPath, queryParams, "")
 		if err != nil {
@@ -715,6 +746,14 @@ func doGetJSON[PT *T, T any](ctx context.Context, c *Client, apiPath string, que
 
 		retry, err := c.handleHTTPError(ctx, httpResp, apiPath)
 		httpResp.Body.Close()
+		if errors.Is(err, errHTMLNotFound) && htmlRetries < htmlNotFoundRetries {
+			htmlRetries++
+			if sleepErr := sleep(ctx, delay); sleepErr != nil {
+				return sleepErr
+			}
+			delay *= 2
+			continue
+		}
 		if err != nil {
 			return err
 		}
