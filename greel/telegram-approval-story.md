@@ -54,18 +54,23 @@ real option sale go ahead, so the three approval commands are **owner
 only**: the admin and others get "only the owner can answer approval
 requests" and nothing changes.
 
-Usernames can be changed and later claimed by someone else, so the owner
-can also be pinned by numeric Telegram user ID, which never changes:
+Usernames can be changed and later claimed by someone else, so approval
+commands also require the owner's numeric Telegram user ID, which never
+changes:
 
 - `telegram.Secrets` gets an optional `OwnerUserID int64`
   (`"owner-user-id"` in `secrets.json`), set with
   `tradebot setup telegram --owner-user-id=N`.
-- When it is set, owner-only commands also require the sender's numeric ID
-  to match. A wrong ID is refused and logged as a warning.
-- When it is not set, the username alone decides, as for every other
-  command today, and the `/approvals` reply ends with one line giving the
-  sender's numeric ID and how to pin it, so the operator doesn't have to
-  look it up.
+- Owner-only commands run only when it is set **and** the sender's numeric
+  ID matches it (as well as the username). A wrong ID is refused and logged
+  as a warning.
+- When it is not set, owner-only commands are refused for everyone. The
+  refusal sent to the owner's username gives the sender's numeric ID and
+  the setup command to pin it, so the operator doesn't have to look it up.
+  Approving from Telegram is therefore off until the operator turns it on
+  by pinning the ID (Deepak, 2026-12-21).
+- Other commands (`/profit`, `/stats` and so on) are unaffected and keep
+  the username check.
 
 The telegram client gets this as a per-command flag: `AddOwnerCommand`
 next to `AddCommand`, with the owner check made in the client before the
@@ -131,9 +136,10 @@ change to what is printed.
 3. **IDs are trimmed and lowercased** before lookup (scenario 1).
 4. **Approval commands are owner only**; admin and others are refused
    (scenario 2).
-5. **Optional numeric pin `owner-user-id`**: when set, owner-only commands
-   also need the sender's numeric ID to match; when unset, username alone,
-   with a hint on `/approvals` (scenario 2).
+5. **Approval commands need the numeric pin `owner-user-id`**: they run
+   only when it is set and matches the sender; when unset they are refused,
+   with the sender's ID and the setup command in the refusal (scenario 2;
+   Deepak, 2026-12-21).
 6. **The notification mentions both `tradebot approval approve` and
    `/approve`** (scenario 3).
 7. **The request printer moves to `approval.Print`** and is shared
